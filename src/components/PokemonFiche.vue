@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import PokedexFlavors from './PokedexFlavors.vue'
 import { STAT_LABELS, starterArtworkUrl } from '../services/pokeapi.js'
 
 const props = defineProps({
@@ -191,12 +192,7 @@ const hasMatchups = computed(() => {
 
     <section v-if="!compact && pokemon.flavors.length" class="block">
       <h5>Descriptions du Pokédex</h5>
-      <ul class="flavors">
-        <li v-for="(entry, index) in pokemon.flavors" :key="index">
-          <p>{{ entry.text }}</p>
-          <p class="muted">{{ entry.versions.join(' · ') }}</p>
-        </li>
-      </ul>
+      <PokedexFlavors :flavors="pokemon.flavors" />
     </section>
 
     <section v-if="!compact && pokemon.moves.length" class="block">
@@ -350,7 +346,6 @@ h4 {
 }
 
 .abilities,
-.flavors,
 .evo,
 .forms,
 .stats {
@@ -362,7 +357,6 @@ h4 {
 }
 
 .abilities li,
-.flavors li,
 .evo li,
 .forms li {
   background: var(--surface-muted);
@@ -423,7 +417,6 @@ h4 {
 }
 
 .abilities p,
-.flavors p,
 .evo p {
   margin: 0;
 }

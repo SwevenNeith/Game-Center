@@ -1,4 +1,5 @@
 <script setup>
+import PokedexFlavors from './PokedexFlavors.vue'
 import { playingCryUrl, toggleCry } from '../services/cryPlayer.js'
 import { STAT_LABELS } from '../services/pokeapi.js'
 import { INFO_FIELDS } from '../services/starterAveugle.js'
@@ -113,12 +114,7 @@ function text(value) {
 
     <div v-if="flags.flavors" class="fact fact--block fact--flavors">
       <span class="k">{{ labels.flavors }}</span>
-      <ul v-if="pokemon.flavors?.length" class="stack flavors">
-        <li v-for="(entry, index) in pokemon.flavors" :key="index">
-          <p class="muted">{{ entry.text }}</p>
-          <p v-if="entry.versions?.length" class="versions">{{ entry.versions.join(' · ') }}</p>
-        </li>
-      </ul>
+      <PokedexFlavors v-if="pokemon.flavors?.length" :flavors="pokemon.flavors" compact />
       <span v-else>{{ EMPTY }}</span>
     </div>
 
@@ -213,21 +209,5 @@ function text(value) {
 
 .fact--flavors {
   grid-template-columns: 1fr;
-}
-
-.flavors {
-  max-height: 14rem;
-  overflow: auto;
-  padding-right: 0.2rem;
-}
-
-.flavors p {
-  margin: 0;
-}
-
-.versions {
-  margin: 0.12rem 0 0;
-  font-size: 0.68rem;
-  color: var(--text-soft);
 }
 </style>

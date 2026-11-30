@@ -329,20 +329,15 @@ function combineWeaknesses(types) {
 function collectFlavorGroups(entries) {
   const byVersion = new Map()
   for (const entry of entries || []) {
-    const lang = entry.language?.name
     const version = entry.version?.name
-    if (!version || (lang !== 'fr' && lang !== 'en')) continue
+    if (!version || entry.language?.name !== 'fr') continue
     const text = cleanText(entry.flavor_text)
     if (!text) continue
-    const current = byVersion.get(version) || {}
-    current[lang] = text
-    byVersion.set(version, current)
+    byVersion.set(version, text)
   }
 
   const grouped = new Map()
-  for (const [version, texts] of byVersion) {
-    const text = texts.fr || texts.en
-    if (!text) continue
+  for (const [version, text] of byVersion) {
     if (!grouped.has(text)) grouped.set(text, [])
     grouped.get(text).push(version)
   }
