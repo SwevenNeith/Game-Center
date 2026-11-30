@@ -18,7 +18,8 @@ import {
   purgeExpiredInvites,
   rememberGameSession,
   saveWhosThatMatch,
-  updateInvite,
+  updateWhosThatMatchResults,
+  updateWhosThatState,
   WHOS_THAT_GAME_ID,
 } from '../services/invites.js'
 import {
@@ -28,13 +29,17 @@ import {
   bothReady,
   countdownDigit,
   countdownLeft,
+  cloneWhosThatState,
   emptyWhosThatState,
   markMatchSaved,
   markPlayerFinished,
+  nextCursor,
   parseWhosThatState,
-  recordPlayerRound,
   remainingMsFromState,
   restartWhosThatState,
+  setRoundAccepted,
+  syncPlayerRounds,
+  whosThatStateKey,
   withDuration,
   withPlayerName,
   withReady,
@@ -84,6 +89,7 @@ const error = ref('')
 const saveError = ref('')
 const saving = ref(false)
 const confirmAction = ref(null)
+const validatingKey = ref('')
 
 const gameState = computed(() => parseWhosThatState(invite.value))
 const myRole = computed(() => localPlayerRole(invite.value))
@@ -253,14 +259,23 @@ async function latestInvite(fallback) {
   return latest.success ? latest.invite : fallback
 }
 
-async function patchState(mutator) {
+async function patchState(mutator, extraFields) {
   if (!invite.value?.id) return { success: false, message: 'Aucune partie.' }
-  const current = await latestInvite(invite.value)
-  const next = mutator(parseWhosThatState(current))
-  const result = await updateInvite(current.id, { game_state: next })
-  if (result.success) applyInvite(result.invite, { skipAdvance: true })
-  else inviteError.value = result.message
-  return result
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const current = await latestInvite(invite.value)
+    if (!current?.id) return { success: false, message: 'Invitation introuvable.' }
+    const base = parseWhosThatState(current)
+    const next = mutator(cloneWhosThatState(base))
+    if (whosThatStateKey(base) === whosThatStateKey(next)) return { success: true, invite: current }
+    next.rev = (Number(base.rev) || 0) + 1
+    const result = await updateWhosThatState(current.id, next, Number(base.rev) || 0, extraFields)
+    if (result.conflict) continue
+    if (result.success) applyInvite(result.invite, { skipAdvance: true })
+    else inviteError.value = result.message
+    return result
+  }
+  inviteError.value = 'La partie a été mise à jour en même temps. Réessaie.'
+  return { success: false, message: inviteError.value }
 }
 
 async function maybeAdvance(nextInvite = invite.value) {
@@ -269,17 +284,19 @@ async function maybeAdvance(nextInvite = invite.value) {
   const role = localPlayerRole(current)
   const state = parseWhosThatState(current)
   if (state.status === 'naming' && bothNamed(state) && role === 'host') {
-    const result = await updateInvite(current.id, { game_state: { ...state, status: 'lobby' } })
-    if (result.success) applyInvite(result.invite, { skipAdvance: true })
+    const result = await patchState((latest) =>
+      latest.status === 'naming' && bothNamed(latest) ? { ...latest, status: 'lobby' } : latest,
+    )
+    if (result.success) applyInvite(result.invite)
     return
   }
   if (state.status === 'lobby' && bothReady(state) && bothNamed(state) && role === 'host') {
-    const result = await updateInvite(current.id, { game_state: beginCountdown(state) })
-    if (result.success) applyInvite(result.invite, { skipAdvance: true })
+    const result = await patchState((latest) => beginCountdown(latest))
+    if (result.success) applyInvite(result.invite)
     return
   }
   if (state.status === 'countdown' && countdownLeft(state) <= 0) {
-    const result = await updateInvite(current.id, { game_state: beginPlaying(state) })
+    const result = await patchState((latest) => beginPlaying(latest))
     if (result.success) applyInvite(result.invite)
   }
 }
@@ -355,7 +372,7 @@ function startFromInvite(state, key) {
   startedKey = key
   const token = bumpPlay()
   resetBoard()
-  localCursor = myRole.value ? state[myRole.value]?.rounds?.length || 0 : 0
+  localCursor = nextCursor(myRole.value ? state[myRole.value]?.rounds : [])
   stats.value = {
     points: myRole.value ? state[myRole.value]?.points || 0 : 0,
     correct: myRole.value ? state[myRole.value]?.correct || 0 : 0,
@@ -391,14 +408,15 @@ async function resolveRound({ guess: typed, ok, skipped }) {
   const current = pokemon.value
   if (!current) return
   stats.value = applyAnswer(stats.value, ok)
-  const round = compactRound(current, { guess: typed, ok, skipped })
+  const round = compactRound(current, { guess: typed, ok, skipped, index: localCursor })
   rounds.value = [...rounds.value, round]
   localCursor += 1
   lastCorrect.value = skipped ? false : ok
   revealed.value = true
   pauseClock()
   if (invite.value && myRole.value) {
-    await patchState((state) => recordPlayerRound(state, myRole.value, round, stats.value))
+    const played = rounds.value
+    await patchState((state) => syncPlayerRounds(state, myRole.value, played))
   }
   window.clearTimeout(revealTimer)
   revealTimer = window.setTimeout(() => {
@@ -436,29 +454,48 @@ function showInviteRecap(state) {
   remainingMs.value = 0
 }
 
-async function persistDuoResults(currentInvite) {
-  const state = parseWhosThatState(currentInvite)
-  if (state.matchSaved) return
-  saving.value = true
-  saveError.value = ''
-  const results = buildMatchResults({
+function resultsFromState(state) {
+  return buildMatchResults({
     durationSeconds: state.durationSeconds,
     samePokemon: state.samePokemon,
     host: state.host,
     guest: state.guest,
   })
+}
+
+async function persistDuoResults(currentInvite) {
+  const fresh = await latestInvite(currentInvite)
+  const state = parseWhosThatState(fresh)
+  if (state.matchSaved) return
+  saving.value = true
+  saveError.value = ''
   const saved = await saveWhosThatMatch({
-    hostName: state.host.playerName || currentInvite.host_name,
-    guestName: state.guest.playerName || currentInvite.guest_name,
-    results,
-    inviteId: currentInvite.id,
+    hostName: state.host.playerName || fresh.host_name,
+    guestName: state.guest.playerName || fresh.guest_name,
+    results: resultsFromState(state),
+    inviteId: fresh.id,
   })
   saving.value = false
   if (!saved.success) {
     saveError.value = saved.message
     return
   }
+  const after = parseWhosThatState(await latestInvite(fresh))
+  await updateWhosThatMatchResults(fresh.id, resultsFromState(after))
   await patchState(markMatchSaved)
+}
+
+async function toggleAccept(payload) {
+  if (!isHost.value || validatingKey.value) return
+  validatingKey.value = `${payload.role}:${payload.index}:${payload.id}`
+  const desired = !payload.accepted
+  const result = await patchState((state) => setRoundAccepted(state, payload.role, payload, desired))
+  if (result.success && invite.value) {
+    const state = parseWhosThatState(invite.value)
+    const saved = await updateWhosThatMatchResults(invite.value.id, resultsFromState(state))
+    if (!saved.success && saved.message) saveError.value = saved.message
+  }
+  validatingKey.value = ''
 }
 
 async function finishMatch(token) {
@@ -475,7 +512,9 @@ async function finishMatch(token) {
   if (invite.value && myRole.value) {
     const current = parseWhosThatState(invite.value)
     if (current.status !== 'done' && current.status !== 'ended' && !current[myRole.value]?.finished) {
-      await patchState((state) => markPlayerFinished(state, myRole.value))
+      const played = rounds.value
+      const role = myRole.value
+      await patchState((state) => markPlayerFinished(syncPlayerRounds(state, role, played), role))
     }
     const state = parseWhosThatState(invite.value)
     if (phase.value !== 'done') showInviteRecap(state)
@@ -512,16 +551,14 @@ async function submitName() {
   enteredName.value = name
   savingName.value = true
   const field = myRole.value === 'host' ? 'host_name' : 'guest_name'
-  const result = await updateInvite(invite.value.id, {
-    [field]: name,
-    game_state: withPlayerName(parseWhosThatState(invite.value), myRole.value, name),
-  })
+  const role = myRole.value
+  const result = await patchState((state) => withPlayerName(state, role, name), { [field]: name })
   savingName.value = false
   if (!result.success) {
     inviteError.value = result.message
     return
   }
-  applyInvite(result.invite)
+  await maybeAdvance(result.invite)
 }
 
 function askLeave(kind) {
@@ -784,6 +821,9 @@ onUnmounted(() => {
         :host="recap.host"
         :guest="recap.guest"
         :winner="recap.winner"
+        :can-validate="isHost"
+        :validating-key="validatingKey"
+        @toggle-accept="toggleAccept"
       />
       <p v-if="saving" class="hint">Enregistrement de la partie…</p>
       <p v-else-if="saveError" class="hint hint--error">{{ saveError }}</p>

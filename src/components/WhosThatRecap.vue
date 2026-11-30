@@ -2,8 +2,11 @@
 import { computed } from 'vue'
 import {
   durationLabel,
+  matchWinner,
   officialPokemonName,
+  pairSharedRounds,
   playerAnswerLabel,
+  statsFromRounds,
   winnerLabel,
 } from '../services/whosThatPokemon.js'
 import { starterArtworkUrl } from '../services/pokeapi.js'
@@ -17,7 +20,11 @@ const props = defineProps({
   guest: { type: Object, default: null },
   winner: { type: String, default: 'tie' },
   compact: { type: Boolean, default: false },
+  canValidate: { type: Boolean, default: false },
+  validatingKey: { type: String, default: '' },
 })
+
+const emit = defineEmits(['toggle-accept'])
 
 const hasGuest = computed(() => Boolean(props.guest) && props.guest.pending !== true)
 const waitingForOpponent = computed(() => {
@@ -26,37 +33,34 @@ const waitingForOpponent = computed(() => {
 })
 const hostRounds = computed(() => props.host?.rounds || [])
 const guestRounds = computed(() => (hasGuest.value ? props.guest?.rounds || [] : []))
+const scoredHost = computed(() => scoreSide(props.host))
+const scoredGuest = computed(() => (hasGuest.value ? scoreSide(props.guest) : props.guest))
+const shownWinner = computed(() => {
+  if (!hasGuest.value) return props.winner || 'solo'
+  return matchWinner(scoredHost.value, scoredGuest.value)
+})
 const waitingName = computed(() =>
   props.host?.finished === false ? displayHost.value : displayGuest.value,
 )
 const displayHost = computed(() => props.hostName?.trim() || 'Joueur')
 const displayGuest = computed(() => props.guestName?.trim() || 'Adversaire')
 
-const pairedRows = computed(() => {
-  const left = hostRounds.value
-  const right = guestRounds.value
-  const count = Math.max(left.length, right.length)
-  return Array.from({ length: count }, (_, index) => {
-    const hostRound = left[index] || null
-    const guestRound = right[index] || null
-    return {
-      index,
-      id: hostRound?.id || guestRound?.id || 0,
-      name: officialPokemonName(hostRound || guestRound),
-      host: hostRound,
-      guest: guestRound,
-    }
-  })
-})
+const pairedRows = computed(() => pairSharedRounds(hostRounds.value, guestRounds.value))
 
 const outcome = computed(() => {
   if (waitingForOpponent.value) return `En attente de ${waitingName.value}`
   return winnerLabel(
-    { winner: props.winner, host: props.host, guest: props.guest },
+    { winner: shownWinner.value, host: scoredHost.value, guest: scoredGuest.value },
     displayHost.value,
     displayGuest.value,
   )
 })
+
+function scoreSide(side) {
+  const rounds = side?.rounds || []
+  if (!rounds.length) return side
+  return { ...side, ...statsFromRounds(rounds) }
+}
 
 function sprite(round) {
   if (!round?.id) return ''
@@ -65,8 +69,32 @@ function sprite(round) {
 
 function answerClass(round) {
   if (!round) return 'answer--empty'
-  if (round.ok) return 'answer--ok'
+  if (round.ok || round.accepted) return 'answer--ok'
   return 'answer--ko'
+}
+
+function showValidate(round) {
+  return props.canValidate && round && !round.ok
+}
+
+function roundKey(role, round) {
+  return `${role}:${round?.index ?? ''}:${round?.id ?? ''}`
+}
+
+function validateLabel(player, round) {
+  const name = officialPokemonName(round)
+  return round?.accepted
+    ? `Annuler la validation de ${player} pour ${name}`
+    : `Valider la réponse de ${player} pour ${name}`
+}
+
+function emitToggle(role, round) {
+  emit('toggle-accept', {
+    role,
+    id: round.id,
+    index: round.index,
+    accepted: Boolean(round.accepted),
+  })
 }
 
 function detailLine(side) {
@@ -82,8 +110,8 @@ function pointsWord(side) {
 
 function playerClass(side) {
   if (waitingForOpponent.value || !hasGuest.value) return ''
-  if (props.winner === 'tie') return 'player--tie'
-  if (props.winner === side) return 'player--win'
+  if (shownWinner.value === 'tie') return 'player--tie'
+  if (shownWinner.value === side) return 'player--win'
   return 'player--loss'
 }
 
@@ -91,8 +119,8 @@ function playerTag(side) {
   const player = side === 'guest' ? props.guest : props.host
   if (waitingForOpponent.value) return player?.finished ? 'Terminé' : 'En cours'
   if (!hasGuest.value) return ''
-  if (props.winner === 'tie') return 'Égalité'
-  if (props.winner === side) return 'Gagnant'
+  if (shownWinner.value === 'tie') return 'Égalité'
+  if (shownWinner.value === side) return 'Gagnant'
   return ''
 }
 </script>
@@ -117,9 +145,9 @@ function playerTag(side) {
             {{ playerTag('host') || '\u00a0' }}
           </p>
           <h4>{{ displayHost }}</h4>
-          <p class="player-score">{{ host.points || 0 }}</p>
-          <p class="player-unit">{{ pointsWord(host) }}</p>
-          <p class="player-meta">{{ detailLine(host) }}</p>
+          <p class="player-score">{{ scoredHost.points || 0 }}</p>
+          <p class="player-unit">{{ pointsWord(scoredHost) }}</p>
+          <p class="player-meta">{{ detailLine(scoredHost) }}</p>
         </article>
         <p v-if="hasGuest" class="duel-vs" aria-hidden="true">VS</p>
         <article v-if="hasGuest" class="player" :class="playerClass('guest')">
@@ -127,9 +155,9 @@ function playerTag(side) {
             {{ playerTag('guest') || '\u00a0' }}
           </p>
           <h4>{{ displayGuest }}</h4>
-          <p class="player-score">{{ guest.points || 0 }}</p>
-          <p class="player-unit">{{ pointsWord(guest) }}</p>
-          <p class="player-meta">{{ detailLine(guest) }}</p>
+          <p class="player-score">{{ scoredGuest.points || 0 }}</p>
+          <p class="player-unit">{{ pointsWord(scoredGuest) }}</p>
+          <p class="player-meta">{{ detailLine(scoredGuest) }}</p>
         </article>
       </div>
     </header>
@@ -143,14 +171,42 @@ function playerTag(side) {
             <figcaption class="poke-name">{{ row.name }}</figcaption>
           </figure>
           <div class="answers">
-            <p class="answer" :class="answerClass(row.host)">
-              <span class="answer-who">{{ displayHost }}</span>
-              {{ playerAnswerLabel(row.host) }}
-            </p>
-            <p class="answer answer--right" :class="answerClass(row.guest)">
-              <span class="answer-who">{{ displayGuest }}</span>
-              {{ playerAnswerLabel(row.guest) }}
-            </p>
+            <div class="answer-block">
+              <p class="answer" :class="answerClass(row.host)">
+                <span class="answer-who">{{ displayHost }}</span>
+                {{ playerAnswerLabel(row.host) }}
+              </p>
+              <button
+                v-if="showValidate(row.host)"
+                type="button"
+                class="validate-btn"
+                :class="{ 'validate-btn--on': row.host.accepted }"
+                :aria-pressed="Boolean(row.host.accepted)"
+                :aria-label="validateLabel(displayHost, row.host)"
+                :disabled="validatingKey === roundKey('host', row.host)"
+                @click="emitToggle('host', row.host)"
+              >
+                Valider
+              </button>
+            </div>
+            <div class="answer-block answer-block--right">
+              <p class="answer" :class="answerClass(row.guest)">
+                <span class="answer-who">{{ displayGuest }}</span>
+                {{ playerAnswerLabel(row.guest) }}
+              </p>
+              <button
+                v-if="showValidate(row.guest)"
+                type="button"
+                class="validate-btn"
+                :class="{ 'validate-btn--on': row.guest.accepted }"
+                :aria-pressed="Boolean(row.guest.accepted)"
+                :aria-label="validateLabel(displayGuest, row.guest)"
+                :disabled="validatingKey === roundKey('guest', row.guest)"
+                @click="emitToggle('guest', row.guest)"
+              >
+                Valider
+              </button>
+            </div>
           </div>
         </li>
       </ul>
@@ -165,10 +221,22 @@ function playerTag(side) {
             <div class="round-copy">
               <p class="poke-name">{{ officialPokemonName(round) }}</p>
               <p class="answer" :class="answerClass(round)">{{ playerAnswerLabel(round) }}</p>
+              <button
+                v-if="showValidate(round)"
+                type="button"
+                class="validate-btn"
+                :class="{ 'validate-btn--on': round.accepted }"
+                :aria-pressed="Boolean(round.accepted)"
+                :aria-label="validateLabel(displayHost, round)"
+                :disabled="validatingKey === roundKey('host', round)"
+                @click="emitToggle('host', round)"
+              >
+                Valider
+              </button>
             </div>
           </li>
         </ul>
-        <p v-if="!hostRounds.length" class="empty">Aucun Pokémon validé.</p>
+        <p v-if="!hostRounds.length" class="empty">Aucune réponse.</p>
       </article>
       <article v-if="hasGuest">
         <h4>{{ displayGuest }}</h4>
@@ -178,10 +246,22 @@ function playerTag(side) {
             <div class="round-copy">
               <p class="poke-name">{{ officialPokemonName(round) }}</p>
               <p class="answer" :class="answerClass(round)">{{ playerAnswerLabel(round) }}</p>
+              <button
+                v-if="showValidate(round)"
+                type="button"
+                class="validate-btn"
+                :class="{ 'validate-btn--on': round.accepted }"
+                :aria-pressed="Boolean(round.accepted)"
+                :aria-label="validateLabel(displayGuest, round)"
+                :disabled="validatingKey === roundKey('guest', round)"
+                @click="emitToggle('guest', round)"
+              >
+                Valider
+              </button>
             </div>
           </li>
         </ul>
-        <p v-if="!guestRounds.length" class="empty">Aucun Pokémon validé.</p>
+        <p v-if="!guestRounds.length" class="empty">Aucune réponse.</p>
       </article>
     </div>
   </section>
@@ -446,8 +526,37 @@ h3 {
   font-size: 0.95rem;
 }
 
-.answer--right {
+.answer-block {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.answer-block--right {
+  justify-items: end;
   text-align: right;
+}
+
+.validate-btn {
+  min-height: 36px;
+  padding: 0.15rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.validate-btn--on {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--cream);
+}
+
+.validate-btn:disabled {
+  opacity: 0.55;
 }
 
 .answer--ok {

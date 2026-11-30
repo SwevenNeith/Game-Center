@@ -323,6 +323,17 @@ export async function saveMatchBattleResults({ matchId, inviteId } = {}, results
   return { success: true, results: payload }
 }
 
+export async function updateWhosThatMatchResults(inviteId, results) {
+  if (!inviteId || !results) return { success: false, message: 'Résultat manquant.' }
+  const { error } = await supabase
+    .from('game_matches')
+    .update({ battle_results: results })
+    .eq('invite_id', inviteId)
+    .eq('game_id', WHOS_THAT_GAME_ID)
+  if (error) return { success: false, message: mapInviteError(error) }
+  return { success: true, results }
+}
+
 export async function saveWhosThatMatch({ hostName, guestName, results, inviteId } = {}) {
   if (!results) return { success: false, message: 'Résultat manquant.' }
   if (inviteId) {
@@ -470,6 +481,19 @@ export async function updateInvite(id, fields) {
 
   if (error) return { success: false, message: mapInviteError(error) }
   if (!data) return { success: false, message: 'Invitation introuvable.' }
+  return { success: true, invite: data }
+}
+
+/** N’écrit l’état que s’il n’a pas changé depuis la lecture. Sinon, conflit à retenter. */
+export async function updateWhosThatState(id, gameState, expectedRev, extraFields = {}) {
+  const rev = Number(expectedRev) || 0
+  let query = supabase.from('game_invites').update({ ...extraFields, game_state: gameState }).eq('id', id)
+  if (rev > 0) query = query.filter('game_state->>rev', 'eq', String(rev))
+  else query = query.or('game_state->>rev.is.null,game_state->>rev.eq.0')
+
+  const { data, error } = await query.select('*').maybeSingle()
+  if (error) return { success: false, message: mapInviteError(error) }
+  if (!data) return { success: false, conflict: true, message: 'Conflit de synchronisation.' }
   return { success: true, invite: data }
 }
 

@@ -191,6 +191,20 @@ export function applyAnswer(stats, ok) {
   }
 }
 
+export function roundCounts(round) {
+  return Boolean(round?.ok || round?.accepted)
+}
+
+export function statsFromRounds(rounds) {
+  const list = Array.isArray(rounds) ? rounds : []
+  const correct = list.filter((round) => roundCounts(round)).length
+  return {
+    points: correct,
+    correct,
+    wrong: list.length - correct,
+  }
+}
+
 export function formatClock(ms) {
   const total = Math.max(0, Math.ceil(Number(ms) / 1000))
   const minutes = Math.floor(total / 60)
@@ -219,8 +233,8 @@ export function emptyStats() {
   return { points: 0, correct: 0, wrong: 0 }
 }
 
-export function compactRound(pokemon, { guess = '', ok = false, skipped = false } = {}) {
-  return {
+export function compactRound(pokemon, { guess = '', ok = false, skipped = false, index } = {}) {
+  const round = {
     id: Number(pokemon?.id) || 0,
     name: pokemon?.name || '',
     artworkUrl: pokemon?.artworkUrl || '',
@@ -228,6 +242,68 @@ export function compactRound(pokemon, { guess = '', ok = false, skipped = false 
     ok: Boolean(ok),
     skipped: Boolean(skipped),
   }
+  if (Number.isInteger(index) && index >= 0) round.index = index
+  return round
+}
+
+function roundsMatch(left, right) {
+  if (!left || !right) return false
+  return Boolean(left.id) && left.id === right.id
+}
+
+function roundAppearsLater(list, start, round) {
+  for (let cursor = start + 1; cursor < list.length; cursor += 1) {
+    if (roundsMatch(list[cursor], round)) return true
+  }
+  return false
+}
+
+/** Aligne chaque réponse sur son Pokémon, jamais sur la position de l’adversaire. */
+export function pairSharedRounds(hostRounds = [], guestRounds = []) {
+  const host = Array.isArray(hostRounds) ? hostRounds : []
+  const guest = Array.isArray(guestRounds) ? guestRounds : []
+  const rows = []
+  let i = 0
+  let j = 0
+  while (i < host.length || j < guest.length) {
+    const left = host[i]
+    const right = guest[j]
+    if (left && right && roundsMatch(left, right)) {
+      rows.push({ host: left, guest: right })
+      i += 1
+      j += 1
+      continue
+    }
+    const guestHasLeftLater = Boolean(left && right && roundAppearsLater(guest, j, left))
+    const hostHasRightLater = Boolean(left && right && roundAppearsLater(host, i, right))
+    if (left && right && guestHasLeftLater && !hostHasRightLater) {
+      rows.push({ host: null, guest: right })
+      j += 1
+      continue
+    }
+    if (left && right && hostHasRightLater && !guestHasLeftLater) {
+      rows.push({ host: left, guest: null })
+      i += 1
+      continue
+    }
+    if (left) {
+      rows.push({ host: left, guest: null })
+      i += 1
+      continue
+    }
+    rows.push({ host: null, guest: right })
+    j += 1
+  }
+  return rows.map((row, index) => {
+    const source = row.host || row.guest
+    return {
+      index,
+      id: source?.id || 0,
+      name: officialPokemonName(source),
+      host: row.host,
+      guest: row.guest,
+    }
+  })
 }
 
 export function matchWinner(host, guest) {
@@ -244,20 +320,26 @@ export function buildMatchResults({
   guest,
   rounds = [],
 } = {}) {
+  const hostRounds = (host?.rounds || rounds).slice(-80)
   const hostSide = {
     points: host?.points || 0,
     correct: host?.correct || 0,
     wrong: host?.wrong || 0,
-    rounds: (host?.rounds || rounds).slice(-80),
+    ...(hostRounds.length ? statsFromRounds(hostRounds) : {}),
+    rounds: hostRounds,
+    finished: Boolean(host?.finished),
   }
+  const guestRounds = guest?.pending ? [] : (guest?.rounds || []).slice(-80)
   const guestSide = guest?.pending
     ? { ...emptyStats(), pending: true, rounds: [] }
     : {
         points: guest?.points || 0,
         correct: guest?.correct || 0,
         wrong: guest?.wrong || 0,
+        ...(guestRounds.length ? statsFromRounds(guestRounds) : {}),
         pending: false,
-        rounds: (guest?.rounds || []).slice(-80),
+        rounds: guestRounds,
+        finished: Boolean(guest?.finished),
       }
   return {
     kind: WHOS_THAT_KIND,

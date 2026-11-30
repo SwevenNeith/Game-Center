@@ -6,8 +6,11 @@ import {
   bothReady,
   emptyWhosThatState,
   markPlayerFinished,
+  nextCursor,
   recordPlayerRound,
   restartWhosThatState,
+  setRoundAccepted,
+  syncPlayerRounds,
   withPlayerName,
   withReady,
 } from './whosThatGame.js'
@@ -38,14 +41,53 @@ describe('état Who’s that Pokémon', () => {
 
   it('enregistre une manche sans toucher l’autre joueur', () => {
     let state = emptyWhosThatState()
-    state = recordPlayerRound(
+    state = recordPlayerRound(state, 'host', {
+      id: 25,
+      name: 'Pikachu',
+      artworkUrl: 'x',
+      guess: 'Pikachu',
+      ok: true,
+    })
+    assert.equal(state.host.rounds.length, 1)
+    assert.equal(state.host.points, 1)
+    assert.equal(state.guest.rounds.length, 0)
+    state = recordPlayerRound(state, 'host', {
+      index: 0,
+      id: 25,
+      name: 'Pikachu',
+      guess: 'Pikachu',
+      ok: true,
+    })
+    assert.equal(state.host.rounds.length, 1)
+    state = syncPlayerRounds(state, 'guest', [
+      { index: 0, id: 1, name: 'Bulbizarre', guess: 'etourmi', ok: false },
+      { index: 1, id: 4, name: 'Salamèche', ok: true, guess: 'Salamèche' },
+    ])
+    assert.equal(state.host.rounds.length, 1)
+    assert.equal(state.guest.rounds.length, 2)
+    assert.equal(state.guest.points, 1)
+    assert.equal(nextCursor(state.guest.rounds), 2)
+    state = setRoundAccepted(state, 'guest', { id: 1, index: 0 }, true)
+    assert.equal(state.guest.rounds[0].accepted, true)
+    assert.equal(state.guest.points, 2)
+    assert.equal(state.host.rounds.length, 1)
+    state = syncPlayerRounds(state, 'guest', [
+      { index: 0, id: 1, name: 'Bulbizarre', guess: 'etourmi', ok: false },
+      { index: 1, id: 4, name: 'Salamèche', ok: true, guess: 'Salamèche' },
+    ])
+    assert.equal(state.guest.rounds[0].accepted, true)
+    assert.equal(state.guest.points, 2)
+    state = setRoundAccepted(state, 'guest', { id: 1, index: 0 }, false)
+    assert.equal(state.guest.rounds[0].accepted, undefined)
+    assert.equal(state.guest.points, 1)
+    const found = setRoundAccepted(
       state,
       'host',
-      { id: 25, name: 'Pikachu', artworkUrl: 'x', guess: 'Pikachu', ok: true },
-      { points: 1, correct: 1, wrong: 0 },
+      { id: 25, index: 0 },
+      true,
     )
-    assert.equal(state.host.rounds.length, 1)
-    assert.equal(state.guest.rounds.length, 0)
+    assert.equal(found.host.rounds[0].accepted, undefined)
+    assert.equal(found.host.points, 1)
     const restarted = restartWhosThatState({ ...state, durationSeconds: 90, samePokemon: false })
     assert.equal(restarted.status, 'lobby')
     assert.equal(restarted.host.rounds.length, 0)

@@ -16,7 +16,9 @@ import {
   isCorrectGuess,
   isExcludedMysteryId,
   officialPokemonName,
+  pairSharedRounds,
   playerAnswerLabel,
+  statsFromRounds,
   loadMysteryPokemon,
   normalizeGuess,
   parseWhosThatResults,
@@ -149,6 +151,21 @@ describe('saisie du nom', () => {
     assert.equal(playerAnswerLabel({ name: 'Pikachu', guess: 'Raichu', ok: false }), 'Raichu')
     assert.equal(playerAnswerLabel({ name: 'Pikachu', skipped: true }), 'Passé')
     assert.equal(playerAnswerLabel(null), '—')
+    assert.deepEqual(
+      statsFromRounds([
+        { ok: true },
+        { ok: false, skipped: true },
+        { ok: false, guess: 'etourmi' },
+      ]),
+      { points: 1, correct: 1, wrong: 2 },
+    )
+    assert.deepEqual(
+      statsFromRounds([
+        { ok: false, guess: 'etourmi' },
+        { ok: false, accepted: true, guess: 'étourvol' },
+      ]),
+      { points: 1, correct: 1, wrong: 1 },
+    )
     assert.equal(
       winnerLabel({ winner: 'guest', guest: { pending: false } }, 'Léa', 'Cam'),
       'Cam l’emporte',
@@ -161,6 +178,53 @@ describe('saisie du nom', () => {
       ),
       'Cam l’emporte avec 4 points',
     )
+  })
+})
+
+describe('résultat à deux, mêmes Pokémon', () => {
+  it('remet chaque réponse sur son Pokémon quand une manche manque', () => {
+    const host = [
+      { id: 1, name: 'Avant', skipped: true, ok: false },
+      { id: 2, name: 'Lestombaile', skipped: true, ok: false },
+      { id: 3, name: 'Poichigeon', guess: 'etoiurm', ok: false },
+    ]
+    const guest = [
+      { id: 2, name: 'Lestombaile', ok: true, guess: 'Lestombaile' },
+      { id: 3, name: 'Poichigeon', guess: 'etourmi', ok: false },
+    ]
+    const rows = pairSharedRounds(host, guest)
+    const lestombaile = rows.find((row) => row.name === 'Lestombaile')
+    const poichigeon = rows.find((row) => row.name === 'Poichigeon')
+    assert.equal(lestombaile.guest.ok, true)
+    assert.equal(lestombaile.host.skipped, true)
+    assert.equal(poichigeon.guest.guess, 'etourmi')
+    assert.equal(poichigeon.host.guess, 'etoiurm')
+    assert.notEqual(lestombaile.guest?.guess, 'etourmi')
+  })
+
+  it('aligne aussi les manches numérotées', () => {
+    const host = [
+      { index: 0, id: 2, name: 'Lestombaile', skipped: true, ok: false },
+      { index: 1, id: 3, name: 'Poichigeon', guess: 'etoiurm', ok: false },
+    ]
+    const guest = [{ index: 1, id: 3, name: 'Poichigeon', guess: 'etourmi', ok: false }]
+    const rows = pairSharedRounds(host, guest)
+    assert.equal(rows[0].name, 'Lestombaile')
+    assert.equal(rows[0].guest, null)
+    assert.equal(rows[1].name, 'Poichigeon')
+    assert.equal(rows[1].guest.guess, 'etourmi')
+    assert.equal(rows[1].host.guess, 'etoiurm')
+  })
+
+  it('ne colle pas deux Pokémon différents qui ont le même numéro de manche', () => {
+    const rows = pairSharedRounds(
+      [{ index: 0, id: 2, name: 'Lestombaile', skipped: true, ok: false }],
+      [{ index: 0, id: 3, name: 'Poichigeon', guess: 'etourmi', ok: false }],
+    )
+    assert.equal(rows.length, 2)
+    assert.equal(rows.find((row) => row.name === 'Lestombaile').guest, null)
+    assert.equal(rows.find((row) => row.name === 'Poichigeon').host, null)
+    assert.equal(rows.find((row) => row.name === 'Poichigeon').guest.guess, 'etourmi')
   })
 })
 

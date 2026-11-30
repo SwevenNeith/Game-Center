@@ -2,6 +2,7 @@ import {
   COUNTDOWN_MS,
   compactRound,
   emptyStats,
+  statsFromRounds,
   WHOS_THAT_KIND,
 } from './whosThatPokemon.js'
 
@@ -26,6 +27,7 @@ export function emptyWhosThatState() {
     startedAt: null,
     endsAt: null,
     matchSaved: false,
+    rev: 0,
     host: emptyPlayer(),
     guest: emptyPlayer(),
   }
@@ -49,9 +51,60 @@ export function parseWhosThatState(invite) {
     startedAt: raw.startedAt || null,
     endsAt: raw.endsAt || null,
     matchSaved: Boolean(raw.matchSaved),
+    rev: Number(raw.rev) || 0,
     host: { ...emptyPlayer(), ...(raw.host || {}) },
     guest: { ...emptyPlayer(), ...(raw.guest || {}) },
   }
+}
+
+export function whosThatStateKey(state) {
+  const copy = cloneWhosThatState(state)
+  delete copy.rev
+  return JSON.stringify(copy)
+}
+
+export function nextCursor(rounds) {
+  if (!rounds?.length) return 0
+  let max = -1
+  let hasIndex = false
+  for (const round of rounds) {
+    if (Number.isInteger(round?.index)) {
+      hasIndex = true
+      if (round.index > max) max = round.index
+    }
+  }
+  return hasIndex ? max + 1 : rounds.length
+}
+
+function storedRound(round, position, previous) {
+  const stored = compactRound(round, round)
+  stored.index = Number.isInteger(round?.index) ? round.index : position
+  if (round?.accepted || previous?.accepted) stored.accepted = true
+  return stored
+}
+
+function priorRound(previous, round) {
+  return (previous || []).find((item) => {
+    if (Number.isInteger(round.index) && Number.isInteger(item?.index)) {
+      return item.index === round.index && item.id === round.id
+    }
+    return item?.id && item.id === round.id && !Number.isInteger(round.index)
+  })
+}
+
+export function syncPlayerRounds(state, role, localRounds) {
+  const next = cloneWhosThatState(state)
+  if (!next[role]) return next
+  const previous = next[role].rounds || []
+  const rounds = (localRounds || [])
+    .map((round, position) => storedRound(round, position, priorRound(previous, round)))
+    .sort((a, b) => a.index - b.index)
+  next[role].rounds = rounds
+  const totals = statsFromRounds(rounds)
+  next[role].points = totals.points
+  next[role].correct = totals.correct
+  next[role].wrong = totals.wrong
+  return next
 }
 
 export function isWhosThatEnded(state) {
@@ -137,14 +190,35 @@ export function remainingMsFromState(state, now = Date.now()) {
   return Math.max(0, new Date(state.endsAt).getTime() - now)
 }
 
-export function recordPlayerRound(state, role, round, stats) {
+export function setRoundAccepted(state, role, key, accepted) {
   const next = cloneWhosThatState(state)
-  if (!next[role]) return next
-  next[role].rounds = [...(next[role].rounds || []), compactRound({ id: round.id, name: round.name, artworkUrl: round.artworkUrl }, round)]
-  next[role].points = stats?.points ?? next[role].points
-  next[role].correct = stats?.correct ?? next[role].correct
-  next[role].wrong = stats?.wrong ?? next[role].wrong
+  const player = next[role]
+  if (!player) return next
+  const rounds = [...(player.rounds || [])]
+  const at = rounds.findIndex((round) => {
+    if (!round || round.ok) return false
+    if (Number.isInteger(key?.index) && Number.isInteger(round.index)) {
+      return round.index === key.index && round.id === Number(key.id)
+    }
+    return round.id === Number(key.id)
+  })
+  if (at < 0) return next
+  const round = { ...rounds[at], accepted: Boolean(accepted) }
+  if (!round.accepted) delete round.accepted
+  rounds[at] = round
+  player.rounds = rounds
+  const totals = statsFromRounds(rounds)
+  player.points = totals.points
+  player.correct = totals.correct
+  player.wrong = totals.wrong
   return next
+}
+
+export function recordPlayerRound(state, role, round) {
+  const existing = state?.[role]?.rounds || []
+  const index = Number.isInteger(round?.index) ? round.index : existing.length
+  const without = existing.filter((item) => item?.index !== index)
+  return syncPlayerRounds(state, role, [...without, { ...round, index }])
 }
 
 export function markPlayerFinished(state, role) {
