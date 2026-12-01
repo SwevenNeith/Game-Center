@@ -14,6 +14,7 @@ import {
   frenchNameFromSpecies,
   shiftedDeadline,
   isCorrectGuess,
+  pendingGuessRound,
   isExcludedMysteryId,
   officialPokemonName,
   pairSharedRounds,
@@ -114,6 +115,13 @@ describe('saisie du nom', () => {
     assert.equal(isCorrectGuess('Eevee', { name: 'Évoli', nameEn: 'Eevee' }), true)
     assert.equal(isCorrectGuess('Pikachu', { name: 'Évoli', nameEn: 'Eevee' }), false)
     assert.equal(isCorrectGuess('   ', { name: 'Pikachu' }), false)
+    const pending = pendingGuessRound({ id: 396, name: 'Étourmi', nameEn: 'Starly' }, '  etourmi ', 4)
+    assert.equal(pending.ok, true)
+    assert.equal(pending.guess, 'etourmi')
+    assert.equal(pending.index, 4)
+    assert.equal(pending.id, 396)
+    assert.equal(pendingGuessRound({ id: 396, name: 'Étourmi' }, '   ', 4), null)
+    assert.equal(pendingGuessRound(null, 'Étourmi', 4), null)
   })
 
   it('compte un point si c’est juste, zéro si c’est faux', () => {

@@ -55,6 +55,7 @@ import {
   formatClock,
   frozenRemaining,
   isCorrectGuess,
+  pendingGuessRound,
   shiftedDeadline,
   pokemonIdAt,
   REVEAL_HOLD_MS,
@@ -508,6 +509,15 @@ async function finishMatch(token) {
   timerId = 0
   revealTimer = 0
   pauseStartedAt = 0
+  if (phase.value === 'playing' && !revealed.value && !loading.value && !error.value) {
+    const round = pendingGuessRound(pokemon.value, guess.value, localCursor)
+    if (round) {
+      stats.value = applyAnswer(stats.value, round.ok)
+      rounds.value = [...rounds.value, round]
+      localCursor += 1
+      guess.value = ''
+    }
+  }
   remainingMs.value = 0
   if (invite.value && myRole.value) {
     const current = parseWhosThatState(invite.value)

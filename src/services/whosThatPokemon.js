@@ -182,6 +182,14 @@ export function isCorrectGuess(guess, pokemon) {
   return [pokemon.name, pokemon.nameEn].some((label) => label && normalizeGuess(label) === needle)
 }
 
+/** Réponse encore dans le champ au coup de sifflet : elle compte, le champ vide non. */
+export function pendingGuessRound(pokemon, typed, index) {
+  const guess = String(typed || '').trim()
+  if (!guess || !pokemon?.id) return null
+  const ok = isCorrectGuess(guess, pokemon)
+  return compactRound(pokemon, { guess, ok, skipped: false, index })
+}
+
 export function applyAnswer(stats, ok) {
   const current = stats || { points: 0, correct: 0, wrong: 0 }
   return {
