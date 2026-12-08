@@ -19,7 +19,7 @@ export const INFO_FIELDS = [
   { id: 'color', label: 'Couleur' },
   { id: 'eggGroups', label: 'Groupes d’œuf' },
   { id: 'flavors', label: 'Descriptions du Pokédex' },
-  { id: 'moves', label: 'Capacités par niveau' },
+  { id: 'moves', label: 'Capacités jusqu’au N.50' },
 ]
 
 export function defaultInfoFlags() {

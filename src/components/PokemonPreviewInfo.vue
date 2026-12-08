@@ -122,8 +122,8 @@ function text(value) {
 
     <div v-if="flags.moves && (!loading || pokemon.moves?.length)" class="fact fact--block">
       <span class="k">{{ labels.moves }}</span>
-      <ul v-if="pokemon.moves?.length" class="stack">
-        <li v-for="(move, index) in pokemon.moves.slice(0, 8)" :key="`${move.name}-${index}`">
+      <ul v-if="pokemon.moves?.length" class="stack stack--moves">
+        <li v-for="(move, index) in pokemon.moves" :key="`${move.name}-${move.level}-${index}`">
           N.{{ move.level }} {{ move.name }}
         </li>
       </ul>
@@ -183,6 +183,12 @@ function text(value) {
 .stack,
 .stats {
   flex-direction: column;
+}
+
+.stack--moves {
+  max-height: 14rem;
+  overflow: auto;
+  padding-right: 0.15rem;
 }
 
 .chip {

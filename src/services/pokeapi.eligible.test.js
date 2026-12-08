@@ -3,7 +3,9 @@ import { describe, it } from 'node:test'
 import {
   eligibleStarterSpecies,
   isParadoxPokemon,
+  LINE_MOVE_LEVEL,
   localPreview,
+  mergeLineLevelMoves,
   PARADOX_SPECIES_IDS,
   previewNeedsNetwork,
 } from './pokeapi.js'
@@ -24,6 +26,40 @@ describe('tirage aléatoire', () => {
     )
     assert.ok(PARADOX_SPECIES_IDS.has(984))
     assert.ok(!PARADOX_SPECIES_IDS.has(1000))
+  })
+})
+
+function move(id, slug, levels) {
+  return {
+    move: { name: slug, url: `https://pokeapi.co/api/v2/move/${id}/` },
+    version_group_details: levels.map(([level, group, method]) => ({
+      move_learn_method: { name: method || 'level-up' },
+      level_learned_at: level,
+      version_group: { url: `https://pokeapi.co/api/v2/version-group/${group}/` },
+    })),
+  }
+}
+
+describe('capacités de la lignée jusqu’au niveau 50', () => {
+  const pichu = [move(84, 'thunder-shock', [[1, 10], [8, 30]]), move(85, 'thunderbolt', [[26, 10], [25, 30]])]
+  const raichu = [
+    move(85, 'thunderbolt', [[1, 30]]),
+    move(87, 'thunder', [[60, 30]]),
+    move(344, 'volt-tackle', [[0, 30, 'egg'], [99, 16]]),
+  ]
+
+  it('garde le jeu le plus récent, jusqu’au niveau 50, pour toute la branche', () => {
+    assert.equal(LINE_MOVE_LEVEL, 50)
+    const fromBaby = mergeLineLevelMoves([pichu, raichu])
+    const fromFinal = mergeLineLevelMoves([raichu, pichu])
+    assert.deepEqual(fromBaby, fromFinal)
+    assert.deepEqual(
+      fromBaby.map((entry) => [entry.slug, entry.level]),
+      [
+        ['thunderbolt', 1],
+        ['thunder-shock', 8],
+      ],
+    )
   })
 })
 

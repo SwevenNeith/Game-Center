@@ -13,7 +13,10 @@ const memory = {
   items: new Map(),
   evolution: new Map(),
   moves: new Map(),
+  lineMoves: new Map(),
 }
+
+export const LINE_MOVE_LEVEL = 50
 
 export const TYPE_COLORS = {
   normal: '#A8A878',
@@ -594,6 +597,71 @@ async function getMoveDetails(ids) {
   return new Map(rows.filter((row) => row?.id).map((row) => [row.id, row]))
 }
 
+function versionGroupId(detail) {
+  const match = String(detail?.version_group?.url || '').match(/\/version-group\/(\d+)\/?$/)
+  return match ? Number(match[1]) : 0
+}
+
+export function movesUpToLevel(moves, maxLevel = LINE_MOVE_LEVEL) {
+  const levelUps = []
+  for (const entry of moves || []) {
+    for (const detail of entry.version_group_details || []) {
+      if (detail.move_learn_method?.name === 'level-up' && detail.level_learned_at > 0) levelUps.push(detail)
+    }
+  }
+  const latest = levelUps.reduce((max, detail) => Math.max(max, versionGroupId(detail)), 0)
+  const learned = []
+  for (const entry of moves || []) {
+    const levels = (entry.version_group_details || [])
+      .filter((detail) => detail.move_learn_method?.name === 'level-up' && detail.level_learned_at > 0)
+      .filter((detail) => versionGroupId(detail) === latest)
+      .map((detail) => detail.level_learned_at)
+    if (!levels.length) continue
+    const level = Math.min(...levels)
+    if (level > maxLevel) continue
+    learned.push({
+      slug: entry.move?.name,
+      id: idFromUrl(entry.move?.url, 'move'),
+      level,
+    })
+  }
+  return learned
+}
+
+export function mergeLineLevelMoves(moveLists, maxLevel = LINE_MOVE_LEVEL) {
+  const byId = new Map()
+  for (const moves of moveLists || []) {
+    for (const move of movesUpToLevel(moves, maxLevel)) {
+      if (!move.id) continue
+      const previous = byId.get(move.id)
+      if (!previous || move.level < previous.level) byId.set(move.id, move)
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.level - b.level || a.id - b.id)
+}
+
+async function lineLevelMoves(speciesId, maxLevel = LINE_MOVE_LEVEL) {
+  const species = await getSpecies(speciesId)
+  const key = `${species.evolution_chain?.url || species.id}:${maxLevel}`
+  if (memory.lineMoves.has(key)) return memory.lineMoves.get(key)
+  const evolution = await getEvolution(species.evolution_chain?.url)
+  const members = evolution?.chain ? flattenEvolution(evolution.chain) : [{ id: species.id }]
+  const pokemons = await mapPool(members, 4, async (member) => {
+    if (!member.id) return null
+    try {
+      return await getPokemon(member.id)
+    } catch {
+      return null
+    }
+  })
+  const merged = mergeLineLevelMoves(
+    pokemons.filter(Boolean).map((pokemon) => pokemon.moves),
+    maxLevel,
+  )
+  memory.lineMoves.set(key, merged)
+  return merged
+}
+
 function pickLevelUpMoves(moves) {
   const learned = []
   for (const entry of moves || []) {
@@ -686,7 +754,8 @@ export async function loadPreview(item, flags = {}) {
     )
   }
   if (pokemon && flags.moves) {
-    const learned = pickLevelUpMoves(pokemon.moves).slice(0, 8)
+    const speciesId = speciesIdFromUrl(pokemon.species?.url) || base.id
+    const learned = await lineLevelMoves(speciesId)
     result.moves = await mapPool(learned, 6, async (move) => {
       const extra = await getMoveBrief(move.id)
       return {
