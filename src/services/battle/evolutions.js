@@ -3,6 +3,7 @@ import {
   getEvolutionChainByUrl,
   getPokemon,
   getPokemonForm,
+  frenchDisplayName,
   getSpecies,
   pickLocalizedName,
 } from './pokeCache.js'
@@ -35,6 +36,15 @@ function findChainNode(node, species) {
   return null
 }
 
+function optionName(form, leafSpecies, pokemon) {
+  return frenchDisplayName({
+    names: form?.names,
+    formNames: form?.form_names,
+    speciesNames: leafSpecies?.names,
+    slug: pokemon?.name || leafSpecies?.name,
+  })
+}
+
 async function optionFromPokemon(pokemon, leafSpecies, extra = {}) {
   const formName = pokemon.forms?.[0]?.name
   let form = {}
@@ -50,7 +60,7 @@ async function optionFromPokemon(pokemon, leafSpecies, extra = {}) {
     speciesId: leafSpecies.id,
     pokemonId: pokemon.id,
     slug: pokemon.name,
-    name: pickLocalizedName(leafSpecies.names, pokemon.name),
+    name: optionName(form, leafSpecies, pokemon),
     sprite: pokemon.sprites?.front_default,
     artwork:
       pokemon.sprites?.other?.['official-artwork']?.front_default ||
@@ -87,7 +97,7 @@ async function varietyOption(variety, leafSpecies) {
     speciesId: leafSpecies.id,
     pokemonId: pokemon.id,
     slug: pokemon.name,
-    name: pickLocalizedName(leafSpecies.names, pokemon.name),
+    name: optionName(form, leafSpecies, pokemon),
     sprite: pokemon.sprites?.front_default,
     artwork:
       pokemon.sprites?.other?.['official-artwork']?.front_default ||
@@ -96,21 +106,31 @@ async function varietyOption(variety, leafSpecies) {
   }
 }
 
+async function optionsForSpecies(leafSpecies) {
+  const varieties = leafSpecies.varieties?.length
+    ? leafSpecies.varieties
+    : [{ pokemon: { name: leafSpecies.name }, is_default: true }]
+  const built = await Promise.all(
+    varieties.map(async (variety) => {
+      try {
+        return await varietyOption(variety, leafSpecies)
+      } catch {
+        return null
+      }
+    }),
+  )
+  return built.filter(Boolean)
+}
+
 export async function getFinalEvolutions(speciesIdOrSlug) {
   const species = await getSpecies(speciesIdOrSlug)
   const chain = await getEvolutionChainByUrl(species.evolution_chain?.url)
   const start = chain?.chain ? findChainNode(chain.chain, species) : null
-  const lockedLeaf = !start?.evolves_to?.length
+  const isFinalSpecies = !start?.evolves_to?.length
 
-  const options = []
-  if (lockedLeaf) {
-    try {
-      const pokemon = await getPokemon(speciesIdOrSlug)
-      const option = await optionFromPokemon(pokemon, species, { locked: true, isDefault: true })
-      if (option) options.push(option)
-    } catch {
-      // on retombe sur le fallback plus bas
-    }
+  let options = []
+  if (isFinalSpecies) {
+    options = await optionsForSpecies(species)
   } else {
     const leaves = collectLeaves(start)
     const unique = []
@@ -121,20 +141,13 @@ export async function getFinalEvolutions(speciesIdOrSlug) {
       seen.add(key)
       unique.push(leaf)
     }
-    for (const leaf of unique) {
-      const leafSpecies = await getSpecies(leaf.id || leaf.slug)
-      const varieties = leafSpecies.varieties?.length
-        ? leafSpecies.varieties
-        : [{ pokemon: { name: leafSpecies.name }, is_default: true }]
-      for (const variety of varieties) {
-        try {
-          const option = await varietyOption(variety, leafSpecies)
-          if (option) options.push(option)
-        } catch {
-          // variété introuvable : on ignore
-        }
-      }
-    }
+    const groups = await Promise.all(
+      unique.map(async (leaf) => {
+        const leafSpecies = await getSpecies(leaf.id || leaf.slug)
+        return optionsForSpecies(leafSpecies)
+      }),
+    )
+    options = groups.flat()
   }
 
   if (!options.length) {
@@ -148,16 +161,12 @@ export async function getFinalEvolutions(speciesIdOrSlug) {
     fromId: species.id,
     fromSlug: species.name,
     fromName,
-    locked: Boolean(lockedLeaf),
+    locked: options.length <= 1,
     options,
     auto: options.length === 1 ? options[0] : null,
   }
 }
 
 export async function getFinalsForTeam(ids) {
-  const result = []
-  for (const id of ids || []) {
-    result.push(await getFinalEvolutions(id))
-  }
-  return result
+  return Promise.all((ids || []).map((id) => getFinalEvolutions(id)))
 }

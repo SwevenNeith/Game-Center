@@ -6,14 +6,20 @@ describe('intervalle de Wilson', () => {
   it('exclut 50 % quand un côté domine', () => {
     const interval = wilsonInterval(35, 40)
     assert.ok(interval.lo > 0.5)
-    assert.equal(shouldStop(35, 5, 40, { minBattles: 40, maxBattles: 300 }), true)
   })
 
   it('reste ouvert si c’est serré', () => {
     const interval = wilsonInterval(21, 40)
     assert.ok(interval.lo < 0.5)
     assert.ok(interval.hi > 0.5)
-    assert.equal(shouldStop(21, 19, 40, { minBattles: 40, maxBattles: 300 }), false)
+  })
+})
+
+describe('quota de combats', () => {
+  it('joue le quota entier même si le même camp gagne tout', () => {
+    assert.equal(shouldStop(35, 5, 40, { minBattles: 40, maxBattles: 500 }), false)
+    assert.equal(shouldStop(499, 0, 499, { minBattles: 500, maxBattles: 500 }), false)
+    assert.equal(shouldStop(400, 100, 500, { minBattles: 500, maxBattles: 500 }), true)
   })
 })
 

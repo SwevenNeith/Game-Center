@@ -55,10 +55,24 @@ describe('simulation complète', () => {
     assert.ok(['host', 'guest', 'tie'].includes(battle.winner))
     assert.ok(battle.turns > 0)
     assert.ok(battle.recap.length > 3)
+    assert.equal(battle.frames[0].kind, 'switch')
+    assert.ok(battle.frames[0].host?.name)
+    assert.notEqual(battle.frames[0].text, 'Match nul.')
     const damage =
       battle.hostStats.reduce((sum, row) => sum + row.damage, 0) +
       battle.guestStats.reduce((sum, row) => sum + row.damage, 0)
     assert.ok(damage > 0)
+    const replay = await runOneBattle({
+      hostSets: host,
+      guestSets: guest,
+      hostName: 'host',
+      guestName: 'guest',
+      seed: [1, 2, 3, 4],
+      typeChart,
+    })
+    assert.equal(replay.winner, battle.winner)
+    assert.equal(replay.turns, battle.turns)
+    assert.deepEqual(replay.recap, battle.recap)
   })
 
   it('enchaîne 40 combats 6v6 en quelques secondes', async () => {

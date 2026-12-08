@@ -84,6 +84,48 @@ export function pickLocalizedName(entries, fallback) {
   return fr?.name || prettySlug(fallback)
 }
 
+function composedFormName(speciesName, formLabel) {
+  const label = String(formLabel || '').trim()
+  const region = label.match(/^Forme (d['’]|de )(.+)$/i)
+  if (region) return `${speciesName} ${region[1]}${region[2]}`
+  const forme = label.match(/^Forme (.+)$/i)
+  if (forme) return `${speciesName} Forme ${forme[1]}`
+  if (/^(femelle|mâle|male)$/i.test(label)) return `${speciesName} ${label}`
+  return ''
+}
+
+export function frenchDisplayName({ names, formNames, speciesNames, slug } = {}) {
+  const full = names?.length ? pickLocalizedName(names, '') : ''
+  if (full) return full
+  const species = pickLocalizedName(speciesNames, '')
+  const fromForm = formNames?.length ? pickLocalizedName(formNames, '') : ''
+  const composed = species && fromForm ? composedFormName(species, fromForm) : ''
+  if (composed) return composed
+  if (fromForm) return fromForm
+  if (species) return species
+  return prettySlug(slug)
+}
+
+export async function getFrenchPokemonName(idOrSlug) {
+  const pokemon = await getPokemon(idOrSlug)
+  const species = await getSpecies(pokemon.species?.name || pokemon.id)
+  let form = null
+  const formName = pokemon.forms?.[0]?.name
+  if (formName) {
+    try {
+      form = await getPokemonForm(formName)
+    } catch {
+      form = null
+    }
+  }
+  return frenchDisplayName({
+    names: form?.names,
+    formNames: form?.form_names,
+    speciesNames: species?.names,
+    slug: pokemon.name,
+  })
+}
+
 export async function fetchPoke(path) {
   const url = String(path || '').startsWith('http')
     ? path

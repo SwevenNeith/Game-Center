@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import BattleResults from './BattleResults.vue'
-import { replaySavedTeams, resolveTeamForDisplay } from '../services/battle/index.js'
+import { MAX_BATTLES, MIN_BATTLES, replaySavedTeams, resolveTeamForDisplay } from '../services/battle/index.js'
 import {
   deleteAllMatches,
   deleteMatch,
@@ -51,7 +51,7 @@ async function rerunCombat(match) {
   runningId.value = match.id
   progressById.value = {
     ...progressById.value,
-    [match.id]: { status: 'running', played: 0, progress: 0, minBattles: 40, maxBattles: 300 },
+    [match.id]: { status: 'running', played: 0, progress: 0, minBattles: MIN_BATTLES, maxBattles: MAX_BATTLES },
   }
   const nextResults = { ...resultsById.value }
   delete nextResults[match.id]

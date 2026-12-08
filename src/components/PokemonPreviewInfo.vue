@@ -1,4 +1,5 @@
 <script setup>
+import LoadingHint from './LoadingHint.vue'
 import PokedexFlavors from './PokedexFlavors.vue'
 import { playingCryUrl, toggleCry } from '../services/cryPlayer.js'
 import { STAT_LABELS } from '../services/pokeapi.js'
@@ -7,6 +8,7 @@ import { INFO_FIELDS } from '../services/starterAveugle.js'
 defineProps({
   pokemon: { type: Object, default: null },
   flags: { type: Object, default: () => ({}) },
+  loading: { type: Boolean, default: false },
 })
 
 const EMPTY = '∅'
@@ -31,23 +33,23 @@ function text(value) {
       <span class="k">{{ labels.number }}</span>
       <span>{{ pokemon.id ? `#${String(pokemon.id).padStart(4, '0')}` : EMPTY }}</span>
     </p>
-    <p v-if="flags.englishName" class="fact">
+    <p v-if="flags.englishName && (!loading || pokemon.englishName || pokemon.en)" class="fact">
       <span class="k">{{ labels.englishName }}</span>
-      <span>{{ text(pokemon.englishName) }}</span>
+      <span>{{ text(pokemon.englishName || pokemon.en) }}</span>
     </p>
-    <div v-if="flags.cry" class="fact">
+    <div v-if="flags.cry && (!loading || pokemon.cry)" class="fact">
       <span class="k">{{ labels.cry }}</span>
       <button v-if="pokemon.cry" type="button" class="cry-btn" @click.stop="toggleCry(pokemon.cry)">
         {{ playingCryUrl === pokemon.cry ? 'Stop' : 'Écouter' }}
       </button>
       <span v-else>{{ EMPTY }}</span>
     </div>
-    <p v-if="flags.genus" class="fact">
+    <p v-if="flags.genus && (!loading || pokemon.genus)" class="fact">
       <span class="k">{{ labels.genus }}</span>
       <span>{{ text(pokemon.genus) }}</span>
     </p>
 
-    <div v-if="flags.types" class="fact fact--block">
+    <div v-if="flags.types && (!loading || pokemon.types?.length)" class="fact fact--block">
       <span class="k">{{ labels.types }}</span>
       <ul v-if="pokemon.types?.length" class="chips">
         <li v-for="type in pokemon.types" :key="type.slug" class="chip" :style="typeStyle(type)">
@@ -57,11 +59,11 @@ function text(value) {
       <span v-else>{{ EMPTY }}</span>
     </div>
 
-    <p v-if="flags.evolutionStatus" class="fact">
+    <p v-if="flags.evolutionStatus && (!loading || pokemon.evolutionStatus)" class="fact">
       <span class="k">{{ labels.evolutionStatus }}</span>
       <span>{{ text(pokemon.evolutionStatus) }}</span>
     </p>
-    <p v-if="flags.size" class="fact">
+    <p v-if="flags.size && (!loading || pokemon.heightM != null)" class="fact">
       <span class="k">{{ labels.size }}</span>
       <span>
         {{
@@ -72,7 +74,7 @@ function text(value) {
       </span>
     </p>
 
-    <div v-if="flags.abilities" class="fact fact--block">
+    <div v-if="flags.abilities && (!loading || pokemon.abilities?.length)" class="fact fact--block">
       <span class="k">{{ labels.abilities }}</span>
       <ul v-if="pokemon.abilities?.length" class="stack">
         <li v-for="ability in pokemon.abilities" :key="ability.slug">
@@ -84,7 +86,7 @@ function text(value) {
       <span v-else>{{ EMPTY }}</span>
     </div>
 
-    <div v-if="flags.stats" class="fact fact--block">
+    <div v-if="flags.stats && (!loading || pokemon.stats?.length)" class="fact fact--block">
       <span class="k">{{ labels.stats }}</span>
       <ul v-if="pokemon.stats?.length" class="stats">
         <li v-for="stat in pokemon.stats" :key="stat.name">
@@ -95,30 +97,30 @@ function text(value) {
       <span v-else>{{ EMPTY }}</span>
     </div>
 
-    <p v-if="flags.generation" class="fact">
+    <p v-if="flags.generation && (!loading || pokemon.generation)" class="fact">
       <span class="k">{{ labels.generation }}</span>
       <span>{{ text(pokemon.generation) }}</span>
     </p>
-    <p v-if="flags.habitat" class="fact">
+    <p v-if="flags.habitat && (!loading || pokemon.habitat)" class="fact">
       <span class="k">{{ labels.habitat }}</span>
       <span>{{ text(pokemon.habitat) }}</span>
     </p>
-    <p v-if="flags.color" class="fact">
+    <p v-if="flags.color && (!loading || pokemon.color)" class="fact">
       <span class="k">{{ labels.color }}</span>
       <span>{{ text(pokemon.color) }}</span>
     </p>
-    <p v-if="flags.eggGroups" class="fact">
+    <p v-if="flags.eggGroups && (!loading || pokemon.eggGroups?.length)" class="fact">
       <span class="k">{{ labels.eggGroups }}</span>
       <span>{{ pokemon.eggGroups?.length ? pokemon.eggGroups.join(', ') : EMPTY }}</span>
     </p>
 
-    <div v-if="flags.flavors" class="fact fact--block fact--flavors">
+    <div v-if="flags.flavors && (!loading || pokemon.flavors?.length)" class="fact fact--block fact--flavors">
       <span class="k">{{ labels.flavors }}</span>
       <PokedexFlavors v-if="pokemon.flavors?.length" :flavors="pokemon.flavors" compact />
       <span v-else>{{ EMPTY }}</span>
     </div>
 
-    <div v-if="flags.moves" class="fact fact--block">
+    <div v-if="flags.moves && (!loading || pokemon.moves?.length)" class="fact fact--block">
       <span class="k">{{ labels.moves }}</span>
       <ul v-if="pokemon.moves?.length" class="stack">
         <li v-for="(move, index) in pokemon.moves.slice(0, 8)" :key="`${move.name}-${index}`">
@@ -127,6 +129,7 @@ function text(value) {
       </ul>
       <span v-else>{{ EMPTY }}</span>
     </div>
+    <LoadingHint v-if="loading" compact label="Chargement des infos…" />
   </div>
 </template>
 

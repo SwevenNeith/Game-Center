@@ -13,7 +13,9 @@ import {
   getAbility,
   getItem,
   getMove,
+  frenchDisplayName,
   getPokemon,
+  getPokemonForm,
   getSpecies,
   pickLocalizedName,
 } from './pokeCache.js'
@@ -233,12 +235,27 @@ export async function generateSet(pokemonIdOrSlug, { usedItems = new Set() } = {
     color: TYPE_COLORS[slug] || '#888',
   }))
 
+  let form = null
+  const formName = pokemon.forms?.[0]?.name
+  if (formName) {
+    try {
+      form = await getPokemonForm(formName)
+    } catch {
+      form = null
+    }
+  }
+
   return {
     pokemonId: pokemon.id,
     speciesId: species.id,
     slug: pokemon.name,
     species: dexSpecies.exists ? dexSpecies.name : pokemon.name,
-    name: pickLocalizedName(species.names, pokemon.name),
+    name: frenchDisplayName({
+      names: form?.names,
+      formNames: form?.form_names,
+      speciesNames: species.names,
+      slug: pokemon.name,
+    }),
     sprite: pokemon.sprites?.front_default,
     artwork:
       pokemon.sprites?.other?.['official-artwork']?.front_default ||

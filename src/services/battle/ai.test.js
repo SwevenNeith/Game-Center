@@ -1,128 +1,97 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { pickAction } from './ai.js'
+import { makeChoiceRng, pickAction, pickForceSwitch, pickLead, pickMoveOrSwitch } from './ai.js'
 
-const fire = { slug: 'fire', name: 'Feu' }
-const water = { slug: 'water', name: 'Eau' }
-const grass = { slug: 'grass', name: 'Plante' }
-
-const chart = {
-  fire: { double: ['grass'], half: ['water', 'fire'], none: [] },
-  water: { double: ['fire'], half: ['water', 'grass'], none: [] },
-  grass: { double: ['water'], half: ['fire', 'grass'], none: [] },
-}
-
-function set(name, types, moves, stats) {
+function previewRequest(names) {
   return {
-    species: name,
-    slug: name.toLowerCase(),
-    name,
-    types,
-    stats,
-    moves: moves.map((move) => ({
-      slug: move.slug,
-      name: move.name,
-      type: move.type,
-      classSlug: 'special',
-      power: move.power,
-      accuracy: 100,
-      priority: 0,
-    })),
+    teamPreview: true,
+    side: {
+      pokemon: names.map((name, index) => ({
+        ident: `p1: ${name}`,
+        details: `${name}, L50`,
+        condition: '100/100',
+        active: index === 0,
+      })),
+    },
   }
 }
 
-const charizard = set(
-  'Charizard',
-  [fire],
-  [{ slug: 'flamethrower', name: 'Lance-Flammes', type: 'fire', power: 90 }],
-  { hp: 150, atk: 80, def: 80, spa: 120, spd: 80, spe: 100 },
-)
-const blastoise = set(
-  'Blastoise',
-  [water],
-  [{ slug: 'surf', name: 'Surf', type: 'water', power: 90 }],
-  { hp: 160, atk: 80, def: 100, spa: 110, spd: 100, spe: 80 },
-)
-const venusaur = set(
-  'Venusaur',
-  [grass],
-  [{ slug: 'gigadrain', name: 'Giga-Sangsue', type: 'grass', power: 75 }],
-  { hp: 160, atk: 80, def: 90, spa: 110, spd: 100, spe: 80 },
-)
-
-describe('IA de changement', () => {
-  it('change un Pokémon Feu mal matché contre un Eau s’il a un meilleur remplaçant', () => {
-    const request = {
-      active: [
-        {
-          moves: [{ move: 'Flamethrower', id: 'flamethrower', disabled: false }],
-          trapped: false,
-        },
-      ],
-      side: {
-        pokemon: [
-          {
-            ident: 'p1: Charizard',
-            details: 'Charizard, L50',
-            condition: '150/150',
-            active: true,
-            stats: charizard.stats,
-          },
-          {
-            ident: 'p1: Venusaur',
-            details: 'Venusaur, L50',
-            condition: '160/160',
-            active: false,
-            stats: venusaur.stats,
-          },
-        ],
+function turnRequest(moves, bench = ['Venusaur']) {
+  return {
+    active: [
+      {
+        moves: moves.map((move) => ({ move, id: move.toLowerCase(), disabled: false })),
+        trapped: false,
       },
-    }
-    const choice = pickAction(request, {
-      mySets: [charizard, venusaur],
-      theirSets: [blastoise],
-      typeChart: chart,
-      foe: { species: 'Blastoise', hp: 160, max: 160, status: '' },
-      foeSet: blastoise,
-      switchesInRow: 0,
-      turn: 2,
-    })
-    assert.equal(choice, 'switch 2')
+    ],
+    side: {
+      pokemon: [
+        {
+          ident: 'p1: Charizard',
+          details: 'Charizard, L50',
+          condition: '150/150',
+          active: true,
+        },
+        ...bench.map((name) => ({
+          ident: `p1: ${name}`,
+          details: `${name}, L50`,
+          condition: '160/160',
+          active: false,
+        })),
+      ],
+    },
+  }
+}
+
+describe('choix aléatoires', () => {
+  it('mélange l’ordre d’entrée et reste stable pour une même graine', () => {
+    const request = previewRequest(['A', 'B', 'C', 'D', 'E', 'F'])
+    const first = pickLead(request, { random: makeChoiceRng([1, 2, 3, 4], 1) })
+    const again = pickLead(request, { random: makeChoiceRng([1, 2, 3, 4], 1) })
+    const other = pickLead(request, { random: makeChoiceRng([9, 8, 7, 6], 1) })
+    assert.equal(first, again)
+    assert.notEqual(first, other)
+    assert.match(first, /^team [1-6]{6}$/)
+    assert.equal(new Set(first.slice(5)).size, 6)
   })
 
-  it('attaque si le KO est possible avant d’être KO', () => {
-    const weakFoe = {
-      ...blastoise,
-      stats: { ...blastoise.stats, hp: 10, spe: 10 },
-    }
+  it('peut faire entrer n’importe quel Pokémon encore en vie', () => {
     const request = {
-      active: [
-        {
-          moves: [{ move: 'Flamethrower', id: 'flamethrower', disabled: false }],
-          trapped: false,
-        },
-      ],
+      forceSwitch: [true],
       side: {
         pokemon: [
-          {
-            ident: 'p1: Charizard',
-            details: 'Charizard, L50',
-            condition: '150/150',
-            active: true,
-            stats: charizard.stats,
-          },
+          { ident: 'p1: Charizard', details: 'Charizard, L50', condition: '0 fnt', active: true },
+          { ident: 'p1: Venusaur', details: 'Venusaur, L50', condition: '160/160', active: false },
+          { ident: 'p1: Blastoise', details: 'Blastoise, L50', condition: '160/160', active: false },
         ],
       },
     }
-    const choice = pickAction(request, {
-      mySets: [charizard],
-      theirSets: [weakFoe],
-      typeChart: chart,
-      foe: { species: 'Blastoise', hp: 10, max: 160, status: '' },
-      foeSet: weakFoe,
-      switchesInRow: 0,
-      turn: 2,
-    })
+    const seen = new Set()
+    for (let seed = 1; seed <= 24; seed += 1) {
+      seen.add(pickForceSwitch(request, { random: makeChoiceRng(seed, 3) }))
+    }
+    assert.ok(seen.has('switch 2'))
+    assert.ok(seen.has('switch 3'))
+  })
+
+  it('lance chaque attaque possible, et change parfois', () => {
+    const request = turnRequest(['Flamethrower', 'AirSlash'], ['Venusaur', 'Blastoise'])
+    const moves = new Set()
+    const switches = new Set()
+    for (let seed = 1; seed <= 80; seed += 1) {
+      const choice = pickMoveOrSwitch(request, { random: makeChoiceRng(seed, 4), switchesInRow: 0 })
+      if (choice.startsWith('move')) moves.add(choice)
+      if (choice.startsWith('switch')) switches.add(choice)
+    }
+    assert.ok(moves.has('move 1'))
+    assert.ok(moves.has('move 2'))
+    assert.ok(switches.has('switch 2'))
+    assert.ok(switches.has('switch 3'))
+  })
+
+  it('n’enchaîne pas les changements', () => {
+    const request = turnRequest(['Flamethrower'], ['Venusaur'])
+    const choice = pickAction(request, { random: () => 0, switchesInRow: 2 })
     assert.equal(choice, 'move 1')
   })
 })

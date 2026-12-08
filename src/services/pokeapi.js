@@ -12,6 +12,7 @@ const memory = {
   abilities: new Map(),
   items: new Map(),
   evolution: new Map(),
+  moves: new Map(),
 }
 
 export const TYPE_COLORS = {
@@ -50,6 +51,108 @@ const DAMAGE_CLASS_FR = {
   special: 'Spécial',
   status: 'Statut',
 }
+
+const TYPE_FR = {
+  normal: 'Normal',
+  fire: 'Feu',
+  water: 'Eau',
+  electric: 'Électrik',
+  grass: 'Plante',
+  ice: 'Glace',
+  fighting: 'Combat',
+  poison: 'Poison',
+  ground: 'Sol',
+  flying: 'Vol',
+  psychic: 'Psy',
+  bug: 'Insecte',
+  rock: 'Roche',
+  ghost: 'Spectre',
+  dragon: 'Dragon',
+  dark: 'Ténèbres',
+  steel: 'Acier',
+  fairy: 'Fée',
+}
+
+const GENERATION_FR = {
+  i: 'I',
+  ii: 'II',
+  iii: 'III',
+  iv: 'IV',
+  v: 'V',
+  vi: 'VI',
+  vii: 'VII',
+  viii: 'VIII',
+  ix: 'IX',
+}
+
+const HABITAT_FR = {
+  cave: 'Grotte',
+  forest: 'Forêt',
+  grassland: 'Prairie',
+  mountain: 'Montagne',
+  rare: 'Rare',
+  'rough-terrain': 'Terrain accidenté',
+  sea: 'Mer',
+  urban: 'Urbain',
+  'waters-edge': 'Berge',
+}
+
+const COLOR_FR = {
+  black: 'Noir',
+  blue: 'Bleu',
+  brown: 'Brun',
+  gray: 'Gris',
+  green: 'Vert',
+  pink: 'Rose',
+  purple: 'Violet',
+  red: 'Rouge',
+  white: 'Blanc',
+  yellow: 'Jaune',
+}
+
+const EGG_FR = {
+  monster: 'Monstre',
+  water1: 'Aquatique 1',
+  water2: 'Aquatique 2',
+  water3: 'Aquatique 3',
+  bug: 'Insectoïde',
+  flying: 'Aérien',
+  field: 'Terrestre',
+  ground: 'Terrestre',
+  fairy: 'Fée',
+  plant: 'Végétal',
+  humanshape: 'Humanoïde',
+  mineral: 'Minéral',
+  amorphous: 'Amorphe',
+  dragon: 'Dragon',
+  ditto: 'Métamorph',
+  undiscovered: 'Inconnu',
+}
+
+const GROWTH_FR = {
+  slow: 'Lente',
+  medium: 'Moyenne',
+  fast: 'Rapide',
+  'medium-slow': 'Parabolique',
+  'slow-then-very-fast': 'Lente puis très rapide',
+  'fast-then-very-slow': 'Rapide puis très lente',
+}
+
+const REMOTE_PREVIEW_FLAGS = [
+  'cry',
+  'genus',
+  'types',
+  'evolutionStatus',
+  'size',
+  'abilities',
+  'stats',
+  'generation',
+  'habitat',
+  'color',
+  'eggGroups',
+  'flavors',
+  'moves',
+]
 
 const TRIGGER_FR = {
   'level-up': 'Monte de niveau',
@@ -127,6 +230,7 @@ async function loadIndexFromApi() {
     const graphql = await fetch(GRAPHQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(2500),
       body: JSON.stringify({
         query: `query {
           pokemon_v2_pokemonspeciesname(where: { pokemon_v2_language: { name: { _eq: "fr" } } }) {
@@ -410,53 +514,84 @@ async function getEvolution(url) {
   return data
 }
 
+function typeLabel(slug) {
+  if (!slug) return null
+  return {
+    slug,
+    name: TYPE_FR[slug] || prettySlug(slug),
+    color: TYPE_COLORS[slug] || '#888',
+  }
+}
+
+function generationLabel(slug) {
+  if (!slug) return ''
+  const roman = GENERATION_FR[String(slug).replace('generation-', '')]
+  return roman ? `Génération ${roman}` : prettySlug(slug)
+}
+
+function habitatLabel(slug) {
+  if (!slug) return ''
+  return HABITAT_FR[slug] || prettySlug(slug)
+}
+
+function colorLabel(slug) {
+  if (!slug) return ''
+  return COLOR_FR[slug] || prettySlug(slug)
+}
+
+function eggLabel(slug) {
+  if (!slug) return ''
+  return EGG_FR[slug] || prettySlug(slug)
+}
+
+function growthLabel(slug) {
+  if (!slug) return ''
+  return GROWTH_FR[slug] || prettySlug(slug)
+}
+
+async function mapPool(items, limit, fn) {
+  const results = new Array(items.length)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      results[index] = await fn(items[index], index)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+async function getMoveBrief(id) {
+  const key = String(id)
+  if (memory.moves.has(key)) return memory.moves.get(key)
+  try {
+    const data = await fetchJson(`${API}/move/${id}`)
+    const info = {
+      id: data.id,
+      slug: data.name,
+      name: pickLocalizedName(data.names, data.name),
+      power: data.power,
+      accuracy: data.accuracy,
+      pp: data.pp,
+      typeSlug: data.type?.name || '',
+      classSlug: data.damage_class?.name || '',
+    }
+    memory.moves.set(key, info)
+    return info
+  } catch {
+    const info = { id, name: '', typeSlug: '', classSlug: '' }
+    memory.moves.set(key, info)
+    return info
+  }
+}
+
 async function getMoveDetails(ids) {
   const unique = [...new Set(ids)].filter(Boolean)
   if (!unique.length) return new Map()
-
-  try {
-    const response = await fetch(GRAPHQL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query: `query($ids: [Int!]!) {
-          pokemon_v2_move(where: { id: { _in: $ids } }) {
-            id
-            name
-            power
-            accuracy
-            pp
-            pokemon_v2_type { name }
-            pokemon_v2_movedamageclass { name }
-            pokemon_v2_movenames(where: { pokemon_v2_language: { name: { _eq: "fr" } } }) {
-              name
-            }
-          }
-        }`,
-        variables: { ids: unique },
-      }),
-    })
-    if (!response.ok) return new Map()
-    const json = await response.json()
-    const rows = json?.data?.pokemon_v2_move || []
-    return new Map(
-      rows.map((row) => [
-        row.id,
-        {
-          id: row.id,
-          slug: row.name,
-          name: row.pokemon_v2_movenames?.[0]?.name || prettySlug(row.name),
-          power: row.power,
-          accuracy: row.accuracy,
-          pp: row.pp,
-          typeSlug: row.pokemon_v2_type?.name,
-          classSlug: row.pokemon_v2_movedamageclass?.name,
-        },
-      ]),
-    )
-  } catch {
-    return new Map()
-  }
+  const rows = await mapPool(unique, 6, (id) => getMoveBrief(id))
+  return new Map(rows.filter((row) => row?.id).map((row) => [row.id, row]))
 }
 
 function pickLevelUpMoves(moves) {
@@ -476,7 +611,118 @@ function pickLevelUpMoves(moves) {
   return learned
 }
 
-export async function getPokemonDetails(idOrSlug) {
+async function evolutionStatusOf(species) {
+  const evolutionData = await getEvolution(species.evolution_chain?.url)
+  const chainFlat = evolutionData?.chain ? flattenEvolution(evolutionData.chain) : []
+  if (chainFlat.length <= 1) return 'Forme unique'
+  const currentNode = chainFlat.find((node) => node.id === species.id || node.slug === species.name)
+  if (!currentNode?.fromSlug) return 'Premier stade'
+  if (currentNode.isLeaf) return 'Forme finale'
+  return 'Stade intermédiaire'
+}
+
+export function previewNeedsNetwork(flags = {}) {
+  return REMOTE_PREVIEW_FLAGS.some((key) => flags[key])
+}
+
+export function localPreview(item = {}) {
+  const slug = item.slug || ''
+  return {
+    id: Number(item.id) || null,
+    slug,
+    name: item.fr || (slug ? prettySlug(slug) : ''),
+    englishName: slug ? prettySlug(slug) : prettySlug(item.en || ''),
+    preview: true,
+    previewFlags: {
+      number: true,
+      englishName: Boolean(slug || item.en),
+    },
+  }
+}
+
+export async function loadPreview(item, flags = {}) {
+  const base = localPreview(item)
+  if (!base.id || !previewNeedsNetwork(flags)) {
+    return {
+      ...base,
+      previewFlags: {
+        ...base.previewFlags,
+        number: true,
+        englishName: true,
+      },
+    }
+  }
+
+  const needPokemon = ['cry', 'types', 'size', 'abilities', 'stats', 'moves'].some((key) => flags[key])
+  const needSpecies = ['genus', 'evolutionStatus', 'generation', 'habitat', 'color', 'eggGroups', 'flavors'].some(
+    (key) => flags[key],
+  )
+  const [pokemon, species] = await Promise.all([
+    needPokemon ? getPokemon(base.id) : null,
+    needSpecies ? getSpecies(base.id) : null,
+  ])
+  const result = { ...base }
+
+  if (pokemon && flags.cry) result.cry = pokemon.cries?.latest || pokemon.cries?.legacy || ''
+  if (pokemon && flags.size) {
+    result.heightM = pokemon.height / 10
+    result.weightKg = pokemon.weight / 10
+  }
+  if (pokemon && flags.stats) {
+    result.stats = (pokemon.stats || []).map((entry) => ({
+      name: entry.stat.name,
+      value: entry.base_stat,
+    }))
+  }
+  if (pokemon && flags.types) {
+    result.types = (pokemon.types || []).map((entry) => typeLabel(entry.type.name)).filter(Boolean)
+  }
+  if (pokemon && flags.abilities) {
+    result.abilities = await Promise.all(
+      (pokemon.abilities || []).map(async (entry) => {
+        const info = await getAbilityInfo(entry.ability.name)
+        return { ...info, hidden: Boolean(entry.is_hidden), slot: entry.slot }
+      }),
+    )
+  }
+  if (pokemon && flags.moves) {
+    const learned = pickLevelUpMoves(pokemon.moves).slice(0, 8)
+    result.moves = await mapPool(learned, 6, async (move) => {
+      const extra = await getMoveBrief(move.id)
+      return {
+        level: move.level,
+        name: extra.name || prettySlug(move.slug),
+      }
+    })
+  }
+  if (species) {
+    const frName = pickLocalizedName(species.names, result.name)
+    if (frName) result.name = frName
+    if (flags.genus) result.genus = pickLocalizedGenus(species.genera)
+    if (flags.generation) result.generation = generationLabel(species.generation?.name)
+    if (flags.habitat) result.habitat = habitatLabel(species.habitat?.name)
+    if (flags.color) result.color = colorLabel(species.color?.name)
+    if (flags.eggGroups) {
+      result.eggGroups = (species.egg_groups || []).map((group) => eggLabel(group.name)).filter(Boolean)
+    }
+    if (flags.flavors) {
+      result.flavors = collectFlavorGroups(species.flavor_text_entries).map((group) => ({
+        text: group.text,
+        versions: group.versions.map((slug) => prettySlug(slug)),
+      }))
+    }
+    if (flags.evolutionStatus) result.evolutionStatus = await evolutionStatusOf(species)
+  }
+
+  result.previewFlags = {
+    number: true,
+    englishName: true,
+    ...Object.fromEntries(Object.keys(flags).map((key) => [key, true])),
+  }
+  return result
+}
+
+export async function getPokemonDetails(idOrSlug, { includeMoves = true } = {}) {
   const pokemon = await getPokemon(idOrSlug)
   const species = await getSpecies(pokemon.species?.name || pokemon.id)
   await loadPokedexIndex()
@@ -489,28 +735,16 @@ export async function getPokemonDetails(idOrSlug) {
     }),
   )
 
-  const flavorGroups = collectFlavorGroups(species.flavor_text_entries)
-  const versionNames = [
-    ...new Set(flavorGroups.flatMap((group) => group.versions)),
-  ]
-  const versionLabels = Object.fromEntries(
-    await Promise.all(
-      versionNames.map(async (slug) => [slug, await getNamedResource('version', slug)]),
-    ),
-  )
-  const flavors = flavorGroups.map((group) => ({
+  const flavors = collectFlavorGroups(species.flavor_text_entries).map((group) => ({
     text: group.text,
-    versions: group.versions.map((slug) => versionLabels[slug] || prettySlug(slug)),
+    versions: group.versions.map((slug) => prettySlug(slug)),
   }))
 
-  const [generation, habitat, shape, color, growthRate, ...eggGroups] = await Promise.all([
-    getNamedResource('generation', species.generation?.name),
-    getNamedResource('pokemon-habitat', species.habitat?.name),
-    getNamedResource('pokemon-shape', species.shape?.name),
-    getNamedResource('pokemon-color', species.color?.name),
-    getNamedResource('growth-rate', species.growth_rate?.name),
-    ...(species.egg_groups || []).map((group) => getNamedResource('egg-group', group.name)),
-  ])
+  const generation = generationLabel(species.generation?.name)
+  const habitat = habitatLabel(species.habitat?.name)
+  const color = colorLabel(species.color?.name)
+  const growthRate = growthLabel(species.growth_rate?.name)
+  const eggGroups = (species.egg_groups || []).map((group) => eggLabel(group.name)).filter(Boolean)
 
   const weaknessSlugs = combineWeaknesses(typeInfos)
   const allWeakSlugs = [
@@ -548,16 +782,10 @@ export async function getPokemonDetails(idOrSlug) {
     })),
   )
 
-  const currentNode = chainFlat.find((node) => node.id === species.id || node.slug === species.name)
-  let evolutionStatus = 'Forme unique'
-  if (chainFlat.length > 1) {
-    if (!currentNode?.fromSlug) evolutionStatus = 'Premier stade'
-    else if (currentNode.isLeaf) evolutionStatus = 'Forme finale'
-    else evolutionStatus = 'Stade intermédiaire'
-  }
+  const evolutionStatus = await evolutionStatusOf(species)
 
-  const levelMoves = pickLevelUpMoves(pokemon.moves)
-  const moveDetails = await getMoveDetails(levelMoves.map((move) => move.id))
+  const levelMoves = includeMoves ? pickLevelUpMoves(pokemon.moves) : []
+  const moveDetails = includeMoves ? await getMoveDetails(levelMoves.map((move) => move.id)) : new Map()
   const moves = levelMoves.map((move) => {
     const extra = moveDetails.get(move.id)
     return {
@@ -585,9 +813,9 @@ export async function getPokemonDetails(idOrSlug) {
     }
   }
 
-  const heldItems = await Promise.all(
-    (pokemon.held_items || []).map(async (entry) => getItemName(entry.item.name)),
-  )
+  const heldItems = includeMoves
+    ? await Promise.all((pokemon.held_items || []).map(async (entry) => getItemName(entry.item.name)))
+    : []
 
   const frName = pickLocalizedName(species.names, pokemon.name)
   const genus = pickLocalizedGenus(species.genera)
@@ -637,7 +865,6 @@ export async function getPokemonDetails(idOrSlug) {
     cry: pokemon.cries?.latest || pokemon.cries?.legacy || '',
     generation,
     habitat,
-    shape,
     color,
     growthRate,
     eggGroups: eggGroups.filter(Boolean),
@@ -669,6 +896,7 @@ export async function getPokemonDetails(idOrSlug) {
       dex: prettySlug(entry.pokedex.name),
       number: entry.entry_number,
     })),
+    complete: true,
   }
 }
 

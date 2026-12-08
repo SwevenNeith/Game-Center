@@ -1,3 +1,4 @@
+import { MAX_BATTLES, MIN_BATTLES } from './battle/config.js'
 import { pickRandomStarters } from './pokeapi.js'
 
 export const TOTAL_ROUNDS = 6
@@ -57,8 +58,8 @@ export function emptyBattle() {
     recaps: null,
     error: '',
     progress: 0,
-    minBattles: 40,
-    maxBattles: 300,
+    minBattles: MIN_BATTLES,
+    maxBattles: MAX_BATTLES,
   }
 }
 

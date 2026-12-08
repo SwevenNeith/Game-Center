@@ -8,6 +8,7 @@ import { TOTAL_ROUNDS } from '../services/starterAveugle.js'
 const props = defineProps({
   pokemon: { type: Array, default: () => [] },
   detailsById: { type: Object, default: () => ({}) },
+  detailsLoading: { type: Object, default: () => ({}) },
   flags: { type: Object, default: () => ({}) },
   friendName: { type: String, default: '' },
   round: { type: Number, default: 1 },
@@ -116,7 +117,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           </div>
           <img :src="starterArtworkUrl(item.id)" :alt="pokeName(item)" />
           <p class="pick-name">{{ pokeName(item) }}</p>
-          <PokemonPreviewInfo :pokemon="detailsById[item.id]" :flags="flags" />
+          <PokemonPreviewInfo
+            :pokemon="detailsById[item.id] || item"
+            :flags="flags"
+            :loading="Boolean(detailsLoading[item.id])"
+          />
           <button
             v-if="!assigningLie && !pickedId"
             type="button"
@@ -142,7 +147,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           </div>
           <img :src="starterArtworkUrl(lie.id)" :alt="pokeName(lie)" />
           <p class="pick-name">{{ pokeName(lie) }}</p>
-          <PokemonPreviewInfo :pokemon="detailsById[lie.id]" :flags="flags" />
+          <PokemonPreviewInfo
+            :pokemon="detailsById[lie.id] || lie"
+            :flags="flags"
+            :loading="Boolean(detailsLoading[lie.id])"
+          />
           <button
             v-if="!pickedId"
             type="button"

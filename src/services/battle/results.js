@@ -14,10 +14,7 @@ export function wilsonInterval(wins, n, z = WILSON_Z) {
   }
 }
 
-export function shouldStop(hostWins, guestWins, playedDecisive, { minBattles, maxBattles }) {
-  if (playedDecisive < minBattles) return false
-  const interval = wilsonInterval(hostWins, playedDecisive)
-  if (interval.lo > 0.5 || interval.hi < 0.5) return true
+export function shouldStop(_hostWins, _guestWins, playedDecisive, { maxBattles }) {
   return playedDecisive >= maxBattles
 }
 

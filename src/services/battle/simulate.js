@@ -1,5 +1,5 @@
 import { Battle, PRNG } from '@pkmn/sim'
-import { pickAction } from './ai.js'
+import { makeChoiceRng, pickAction } from './ai.js'
 import { FORMAT_ID, MAX_BATTLES, MAX_TURNS, MIN_BATTLES, SIM_CONCURRENCY } from './config.js'
 import { frenchRecap, parseBattleLog } from './logFr.js'
 import {
@@ -42,6 +42,12 @@ function setBySpecies(sets, species) {
   )
 }
 
+function settleOpenBattle(battle) {
+  if (battle.ended) return
+  if (typeof battle.tiebreak === 'function') battle.tiebreak()
+  if (!battle.ended) battle.forceWin()
+}
+
 function pickForSide(side, ctx, ai) {
   const request = side.activeRequest
   if (!request || request.wait) return ''
@@ -51,6 +57,7 @@ function pickForSide(side, ctx, ai) {
     mySets: ctx.mySets,
     theirSets: ctx.theirSets,
     typeChart: ctx.typeChart,
+    random: ctx.random,
     foe: foe
       ? { hp: foe.hp, max: foe.maxhp || 1, status: String(foe.status || ''), species }
       : { hp: 1, max: 1, status: '', species: '' },
@@ -89,7 +96,6 @@ export async function runOneBattle({
   seed,
   typeChart,
   prepared,
-  wantRecap = true,
 }) {
   const teams = prepared || prepareTeams(hostSets, guestSets)
   const { p1sets, p2sets, packed1, packed2 } = teams
@@ -102,14 +108,14 @@ export async function runOneBattle({
 
   const p1ai = { switchesInRow: 0, lastProtectTurn: -1 }
   const p2ai = { switchesInRow: 0, lastProtectTurn: -1 }
-  const hostCtx = { mySets: p1sets, theirSets: p2sets, typeChart }
-  const guestCtx = { mySets: p2sets, theirSets: p1sets, typeChart }
+  const hostCtx = { mySets: p1sets, theirSets: p2sets, typeChart, random: makeChoiceRng(seed, 1) }
+  const guestCtx = { mySets: p2sets, theirSets: p1sets, typeChart, random: makeChoiceRng(seed, 2) }
   const maxSteps = MAX_TURNS * 4 + 20
 
   try {
     for (let step = 0; step < maxSteps && !battle.ended; step += 1) {
       if (battle.turn >= MAX_TURNS) {
-        battle.forceWin()
+        settleOpenBattle(battle)
         break
       }
       const ok = advanceBattle(
@@ -118,14 +124,14 @@ export async function runOneBattle({
         pickForSide(battle.p2, guestCtx, p2ai),
       )
       if (!ok) {
-        battle.forceWin()
+        settleOpenBattle(battle)
         break
       }
     }
-    if (!battle.ended) battle.forceWin()
+    if (!battle.ended) settleOpenBattle(battle)
 
     const log = battle.getDebugLog()
-    const parsed = parseBattleLog(log, { hostSets: p1sets, guestSets: p2sets, keepEvents: wantRecap })
+    const parsed = parseBattleLog(log, { hostSets: p1sets, guestSets: p2sets, keepEvents: true })
     let winner = parsed.winner
     if (winner === hostName) winner = 'host'
     if (winner === guestName) winner = 'guest'
@@ -142,10 +148,29 @@ export async function runOneBattle({
       guestStats: parsed.guestStats,
       remainingHpHost: parsed.remainingHpHost,
       remainingHpGuest: parsed.remainingHpGuest,
-      recap: wantRecap ? frenchRecap(parsed) : [],
+      recap: frenchRecap(parsed),
+      frames: (parsed.events || []).map((event) => ({
+        turn: event.turn || 0,
+        kind: event.kind,
+        text: event.text,
+        host: event.host,
+        guest: event.guest,
+        hostParty: event.hostParty || [],
+        guestParty: event.guestParty || [],
+      })),
     }
   } finally {
     battle.destroy()
+  }
+}
+
+function packRecap(battle, winner) {
+  if (!battle) return null
+  return {
+    winner: winner || battle.winner,
+    turns: battle.turns,
+    lines: battle.recap || [],
+    frames: battle.frames || [],
   }
 }
 
@@ -174,10 +199,8 @@ export async function runSimulations(options, onProgress) {
   const yieldEvery = Math.max(1, Number(concurrency) || 1)
 
   const progressPct = () => {
-    if (played <= 0) return 0
-    if (played < minBattles) return Math.round((played / minBattles) * 85)
-    if (played >= maxBattles) return 100
-    return Math.min(99, Math.round(85 + ((played - minBattles) / (maxBattles - minBattles)) * 14))
+    if (played <= 0 || maxBattles <= 0) return 0
+    return Math.min(100, Math.round((played / maxBattles) * 100))
   }
 
   const emitProgress = () => {
@@ -198,7 +221,6 @@ export async function runSimulations(options, onProgress) {
   await Promise.resolve()
 
   for (let index = 0; index < maxBattles; index += 1) {
-    const wantRecap = !recaps.hostWin || !recaps.guestWin || !recaps.closest
     const battle = await runOneBattle({
       hostSets,
       guestSets,
@@ -207,7 +229,6 @@ export async function runSimulations(options, onProgress) {
       seed: seedFor(seed, index),
       typeChart,
       prepared,
-      wantRecap,
     })
     played += 1
     turnSum += battle.turns || 0
@@ -242,15 +263,9 @@ export async function runSimulations(options, onProgress) {
     hostMvp: pickMvp(hostStats),
     guestMvp: pickMvp(guestStats),
     recaps: {
-      hostWin: recaps.hostWin
-        ? { winner: 'host', turns: recaps.hostWin.turns, lines: recaps.hostWin.recap }
-        : null,
-      guestWin: recaps.guestWin
-        ? { winner: 'guest', turns: recaps.guestWin.turns, lines: recaps.guestWin.recap }
-        : null,
-      closest: recaps.closest
-        ? { winner: recaps.closest.winner, turns: recaps.closest.turns, lines: recaps.closest.recap }
-        : null,
+      hostWin: packRecap(recaps.hostWin, 'host'),
+      guestWin: packRecap(recaps.guestWin, 'guest'),
+      closest: packRecap(recaps.closest, recaps.closest?.winner),
     },
   }
 }

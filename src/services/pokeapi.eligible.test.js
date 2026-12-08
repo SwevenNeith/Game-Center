@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { eligibleStarterSpecies, isParadoxPokemon, PARADOX_SPECIES_IDS } from './pokeapi.js'
+import {
+  eligibleStarterSpecies,
+  isParadoxPokemon,
+  localPreview,
+  PARADOX_SPECIES_IDS,
+  previewNeedsNetwork,
+} from './pokeapi.js'
 
 describe('tirage aléatoire', () => {
   it('exclut les Pokémon Paradoxe', () => {
@@ -18,5 +24,16 @@ describe('tirage aléatoire', () => {
     )
     assert.ok(PARADOX_SPECIES_IDS.has(984))
     assert.ok(!PARADOX_SPECIES_IDS.has(1000))
+  })
+})
+
+describe('aperçu des infos', () => {
+  it('affiche le numéro sans appel réseau', () => {
+    assert.equal(previewNeedsNetwork({ number: true }), false)
+    assert.equal(previewNeedsNetwork({ number: true, types: true }), true)
+    const preview = localPreview({ id: 25, slug: 'pikachu', fr: 'Pikachu' })
+    assert.equal(preview.id, 25)
+    assert.equal(preview.englishName, 'Pikachu')
+    assert.equal(preview.previewFlags.number, true)
   })
 })

@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, watch } from 'vue'
+import LoadingHint from './LoadingHint.vue'
 import PokedexLoupe from './PokedexLoupe.vue'
 import { starterArtworkUrl } from '../services/pokeapi.js'
 
@@ -77,14 +78,15 @@ function confirmOption(slot) {
   <section class="evo" :aria-labelledby="title.replace(/\s+/g, '-').toLowerCase()">
     <h3>{{ title }}</h3>
     <p v-if="!readonly" class="dex-desc">
-      Une forme déjà finale reste celle-là. S’il y a plusieurs évolutions, le choix est
-      <strong>définitif</strong> : <strong>Je prends celui-là</strong> verrouille le Pokémon.
+      S’il y a plusieurs évolutions, ou plusieurs formes de la même évolution finale
+      (Raichu et Raichu d’Alola), le choix est
+      <strong>définitif</strong>.
     </p>
     <p v-if="waitingFriend" class="hint">En attente des choix de ton ami…</p>
 
     <ul class="evo-row">
       <li v-for="slot in slots" :key="slot.index" class="evo-slot">
-        <p v-if="slot.loading" class="hint">…</p>
+        <LoadingHint v-if="slot.loading" compact label="Chargement des formes…" />
         <p v-else-if="slot.error" class="error">!</p>
         <template v-else>
           <div class="slot-top">

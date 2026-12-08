@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import LoadingHint from './LoadingHint.vue'
 import PokemonFiche from './PokemonFiche.vue'
 
 const props = defineProps({
@@ -41,7 +42,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           <h4 id="fiche-modal-title">Fiche Pokédex</h4>
           <button type="button" class="sheet__close" @click="emit('close')">Fermer</button>
         </header>
-        <p v-if="loading" class="sheet__hint">Chargement de la fiche…</p>
+        <LoadingHint v-if="loading" label="Chargement de la fiche…" />
         <p v-else-if="error" class="sheet__error">{{ error }}</p>
         <PokemonFiche v-if="pokemon" compact :pokemon="pokemon" @open="emit('open', $event)" />
       </div>

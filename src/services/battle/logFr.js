@@ -39,6 +39,27 @@ function parseHpStatus(raw) {
   return null
 }
 
+function findSet(sets, ident, species) {
+  const keys = [ident, species]
+    .filter(Boolean)
+    .map((value) => toID(String(value).split(': ').pop().split(',')[0]))
+  return (
+    (sets || []).find((set) => keys.includes(toID(set.species))) ||
+    (sets || []).find((set) => keys.includes(toID(set.slug))) ||
+    (sets || []).find((set) => keys.includes(toID(set.name))) ||
+    null
+  )
+}
+
+const STATUS_FR = {
+  par: 'paralysé',
+  brn: 'brûlé',
+  psn: 'empoisonné',
+  tox: 'gravement empoisonné',
+  slp: 'endormi',
+  frz: 'gelé',
+}
+
 function findStatRow(stats, ident, species) {
   const keys = [ident, species]
     .filter(Boolean)
@@ -72,9 +93,80 @@ export function parseBattleLog(rawLog, { hostSets, guestSets, keepEvents = true 
   }))
   const hp = {}
   const maxHp = {}
+  const active = { p1: null, p2: null }
+  const partySlot = (set) => ({
+    keys: [...new Set([set?.species, set?.slug, set?.name].map((value) => toID(value)).filter(Boolean))],
+    fainted: false,
+  })
+  const party = {
+    p1: (hostSets || []).map(partySlot),
+    p2: (guestSets || []).map(partySlot),
+  }
   let winner = 'tie'
   let turns = 0
   let lastAttacker = null
+  let notes = []
+
+  const snapMon = (mon) =>
+    mon
+      ? {
+          name: mon.name,
+          id: mon.id ?? null,
+          art: mon.art || '',
+          hp: mon.hp ?? 0,
+          max: mon.max || 1,
+        }
+      : null
+  const snapshot = () => ({
+    host: snapMon(active.p1),
+    guest: snapMon(active.p2),
+    hostParty: party.p1.map((slot) => slot.fainted),
+    guestParty: party.p2.map((slot) => slot.fainted),
+  })
+  const markFainted = (side, ident, species) => {
+    const keys = [ident, species]
+      .filter(Boolean)
+      .map((value) => toID(String(value).split(': ').pop().split(',')[0]))
+    const slots = party[side] || []
+    const slot = slots.find((item) => !item.fainted && item.keys.some((key) => keys.includes(key)))
+    if (slot) {
+      slot.fainted = true
+      return
+    }
+    const blank = slots.find((item) => !item.fainted && !item.keys.length)
+    if (blank) blank.fainted = true
+  }
+  const pushEvent = (kind, text) => {
+    if (!keepEvents) return
+    events.push({ kind, text, turn: turns, ...snapshot() })
+  }
+  const remember = (text) => {
+    if (keepEvents) notes.push(text)
+  }
+  const flushNotes = () => {
+    if (!notes.length) return
+    const text = notes.join(' ')
+    notes = []
+    pushEvent('effect', text)
+  }
+  const withNotes = (text) => {
+    if (!notes.length) return text
+    const prefix = notes.join(' ')
+    notes = []
+    return `${prefix} ${text}`
+  }
+  const place = (side, ident, species, parsed) => {
+    const sets = side === 'p1' ? hostSets : guestSets
+    const found = findSet(sets, ident, species)
+    const max = parsed?.max || parsed?.hp || active[side]?.max || 1
+    active[side] = {
+      name: nameOf(sets, ident, species),
+      id: found?.pokemonId || found?.id || null,
+      art: found?.artwork || '',
+      hp: parsed?.fainted ? 0 : (parsed?.hp ?? max),
+      max,
+    }
+  }
 
   const statsOf = (side) => (side === 'p1' ? hostStats : guestStats)
   const bump = (side, ident, field, amount = 1, species = '') => {
@@ -83,12 +175,18 @@ export function parseBattleLog(rawLog, { hostSets, guestSets, keepEvents = true 
   }
 
   for (const line of lines) {
+    const poke = line.match(/\|poke\|(p[12])\|([^|,]+)/)
+    if (poke && !party[poke[1]].some((slot) => slot.keys.includes(toID(poke[2])))) {
+      party[poke[1]].push({ keys: [toID(poke[2])], fainted: false })
+      continue
+    }
     if (line.startsWith('|turn|')) {
       turns = Number(line.slice(6)) || turns + 1
       continue
     }
     const switchMatch = line.match(/\|(?:switch|drag)\|(p[12])a: ([^|]+)\|([^|]+)\|([^|]*)/)
     if (switchMatch) {
+      flushNotes()
       const side = switchMatch[1]
       const ident = switchMatch[2]
       const species = switchMatch[3].split(',')[0].trim()
@@ -97,27 +195,16 @@ export function parseBattleLog(rawLog, { hostSets, guestSets, keepEvents = true 
       if (parsed?.max) maxHp[key] = parsed.max
       hp[key] = parsed?.hp ?? parsed?.max ?? hp[key] ?? 0
       bump(side, ident, 'sent', 1, species)
-      if (keepEvents) {
-        const sets = side === 'p1' ? hostSets : guestSets
-        events.push({
-          kind: 'switch',
-          text: `${nameOf(sets, ident, species)} entre en combat.`,
-          turn: turns,
-        })
-      }
+      place(side, ident, species, parsed)
+      pushEvent('switch', `${active[side].name} entre en combat.`)
       continue
     }
     const moveMatch = line.match(/\|move\|(p[12])a: ([^|]+)\|([^|]+)\|?(.*)?/)
     if (moveMatch) {
+      flushNotes()
       lastAttacker = { side: moveMatch[1], ident: moveMatch[2], move: moveMatch[3] }
-      if (keepEvents) {
-        const sets = moveMatch[1] === 'p1' ? hostSets : guestSets
-        events.push({
-          kind: 'move',
-          text: `${nameOf(sets, moveMatch[2])} utilise ${moveName(sets, moveMatch[3], moveMatch[2])}.`,
-          turn: turns,
-        })
-      }
+      const sets = moveMatch[1] === 'p1' ? hostSets : guestSets
+      pushEvent('move', `${nameOf(sets, moveMatch[2])} utilise ${moveName(sets, moveMatch[3], moveMatch[2])}.`)
       continue
     }
     const dmg = line.match(/\|-damage\|(p[12])a: ([^|]+)\|([^|]+)/)
@@ -127,25 +214,83 @@ export function parseBattleLog(rawLog, { hostSets, guestSets, keepEvents = true 
       const key = identKey(side, ident)
       const parsed = parseHpStatus(dmg[3])
       if (parsed) {
-        const prev = hp[key] ?? parsed.max ?? 0
-        const lost = parsed.fainted ? Math.max(0, prev) : Math.max(0, prev - parsed.hp)
-        if (parsed.max) maxHp[key] = parsed.max
-        hp[key] = parsed.hp
+        const knownMax = parsed.max || maxHp[key] || active[side]?.max || 0
+        const prev = hp[key] ?? knownMax ?? 0
+        const nextHp = parsed.fainted ? 0 : parsed.hp
+        const lost = Math.max(0, prev - nextHp)
+        if (knownMax) maxHp[key] = knownMax
+        hp[key] = nextHp
+        if (active[side]) {
+          active[side].hp = nextHp
+          if (knownMax) active[side].max = knownMax
+        }
         if (lastAttacker && lastAttacker.side !== side && lost > 0) {
           bump(lastAttacker.side, lastAttacker.ident, 'damage', lost)
         }
-        if (keepEvents && parsed.max && lost > 0) {
-          events.push({
-            kind: 'damage',
-            text: `  → ${Math.round((lost / parsed.max) * 100)} % des PV.`,
-            turn: turns,
-          })
+        if (knownMax && lost > 0) {
+          const sets = side === 'p1' ? hostSets : guestSets
+          pushEvent(
+            'damage',
+            withNotes(`${nameOf(sets, ident)} perd ${Math.round((lost / knownMax) * 100)} % de ses PV.`),
+          )
+        } else {
+          flushNotes()
         }
       }
       continue
     }
+    const heal = line.match(/\|-heal\|(p[12])a: ([^|]+)\|([^|]+)/)
+    if (heal) {
+      const side = heal[1]
+      const parsed = parseHpStatus(heal[3])
+      if (parsed && active[side]) {
+        active[side].hp = parsed.hp
+        if (parsed.max) active[side].max = parsed.max
+      }
+      const sets = side === 'p1' ? hostSets : guestSets
+      pushEvent('heal', withNotes(`${nameOf(sets, heal[2])} récupère des PV.`))
+      continue
+    }
+    if (line.startsWith('|-crit|')) {
+      remember('Coup critique !')
+      continue
+    }
+    if (line.startsWith('|-supereffective|')) {
+      remember('C’est super efficace !')
+      continue
+    }
+    if (line.startsWith('|-resisted|')) {
+      remember('Ce n’est pas très efficace…')
+      continue
+    }
+    const immune = line.match(/\|-immune\|(p[12])a: ([^|]+)/)
+    if (immune) {
+      const sets = immune[1] === 'p1' ? hostSets : guestSets
+      pushEvent('effect', withNotes(`Ça n’affecte pas ${nameOf(sets, immune[2])}…`))
+      continue
+    }
+    const miss = line.match(/\|-miss\|(p[12])a: ([^|]+)/)
+    if (miss) {
+      const sets = miss[1] === 'p1' ? hostSets : guestSets
+      pushEvent('miss', withNotes(`${nameOf(sets, miss[2])} rate son attaque.`))
+      continue
+    }
+    const fail = line.match(/\|-fail\|(p[12])a: ([^|]+)/)
+    if (fail) {
+      const sets = fail[1] === 'p1' ? hostSets : guestSets
+      pushEvent('fail', withNotes(`L’action de ${nameOf(sets, fail[2])} échoue.`))
+      continue
+    }
+    const status = line.match(/\|-status\|(p[12])a: ([^|]+)\|([^|]+)/)
+    if (status) {
+      const sets = status[1] === 'p1' ? hostSets : guestSets
+      const label = STATUS_FR[status[3]] || status[3]
+      pushEvent('status', withNotes(`${nameOf(sets, status[2])} est ${label}.`))
+      continue
+    }
     const faint = line.match(/\|faint\|(p[12])a: ([^|]+)/)
     if (faint) {
+      flushNotes()
       const side = faint[1]
       const ident = faint[2]
       const key = identKey(side, ident)
@@ -154,14 +299,10 @@ export function parseBattleLog(rawLog, { hostSets, guestSets, keepEvents = true 
         bump(lastAttacker.side, lastAttacker.ident, 'damage', remaining)
       }
       hp[key] = 0
-      if (keepEvents) {
-        const sets = side === 'p1' ? hostSets : guestSets
-        events.push({
-          kind: 'faint',
-          text: `${nameOf(sets, ident)} est K.O.`,
-          turn: turns,
-        })
-      }
+      if (active[side]) active[side].hp = 0
+      markFainted(side, ident)
+      const sets = side === 'p1' ? hostSets : guestSets
+      pushEvent('faint', `${nameOf(sets, ident)} est K.O.`)
       if (lastAttacker && lastAttacker.side !== side) {
         bump(lastAttacker.side, lastAttacker.ident, 'kos')
       }
@@ -169,15 +310,20 @@ export function parseBattleLog(rawLog, { hostSets, guestSets, keepEvents = true 
     }
     const win = line.match(/\|win\|(.+)/)
     if (win) {
+      flushNotes()
       const name = win[1].trim()
       winner = name === 'host' || /hôte|hote/i.test(name) ? 'host' : name === 'guest' || /invit/i.test(name) ? 'guest' : name
-      if (keepEvents) events.push({ kind: 'win', text: `Vainqueur : ${name}.`, turn: turns })
+      pushEvent('win', `Vainqueur : ${name}.`)
+      continue
     }
-    if (line.includes('|tie|') || line.includes('|tie')) {
+    // `|tier|` est le format du combat, pas une égalité.
+    if (line.split('|')[1]?.trim() === 'tie') {
+      flushNotes()
       winner = 'tie'
-      if (keepEvents) events.push({ kind: 'win', text: 'Match nul.', turn: turns })
+      pushEvent('win', 'Match nul.')
     }
   }
+  flushNotes()
 
   let remainingHpHost = 0
   let remainingHpGuest = 0

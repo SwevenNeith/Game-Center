@@ -1,7 +1,5 @@
 import { BattleStreams } from '@pkmn/sim'
-import { ALLOW_TERA } from './config.js'
-import { expectedDamage, minDamage } from './stats.js'
-import { typeEffectiveness } from './typeMatchup.js'
+import { RANDOM_SWITCH_CHANCE } from './config.js'
 import { toID } from './showdownIds.js'
 
 function parseHp(condition) {
@@ -13,93 +11,29 @@ function parseHp(condition) {
   return { hp, max, fainted: hp <= 0 }
 }
 
-function setByIdent(sets, pokemon) {
-  const details = String(pokemon?.details || '').split(',')[0].trim()
-  const speciesId = toID(details)
-  return (
-    (sets || []).find((set) => toID(set.species) === speciesId) ||
-    (sets || []).find((set) => toID(set.slug) === speciesId) ||
-    (sets || []).find((set) => pokemon?.ident && String(pokemon.ident).endsWith(set.species))
-  )
+function rngOf(ctx) {
+  return typeof ctx?.random === 'function' ? ctx.random : Math.random
 }
 
-function typesOf(set, fallback = []) {
-  return (set?.types || []).map((type) => type.slug || type).filter(Boolean).length
-    ? (set.types || []).map((type) => type.slug || type)
-    : fallback
+function sample(list, random) {
+  const index = Math.min(list.length - 1, Math.floor(random() * list.length))
+  return list[index]
 }
 
-function moveById(set, moveIdOrName) {
-  const id = toID(moveIdOrName)
-  return (set?.moves || []).find((move) => toID(move.slug) === id || toID(move.showdown) === id)
-}
-
-function bestHit(attackerSet, attackerStats, defenderSet, defenderHp, typeChart, availableMoves) {
-  let best = { damage: 0, min: 0, move: null, slot: 1, priority: 0, accuracy: 100 }
-  for (const entry of availableMoves || []) {
-    if (entry.disabled) continue
-    const info = moveById(attackerSet, entry.id || entry.move) || {
-      slug: entry.id || toID(entry.move),
-      type: '',
-      power: 0,
-      classSlug: 'status',
-      priority: 0,
-      accuracy: 100,
-    }
-    if (!info.power || info.classSlug === 'status') continue
-    const atk = info.classSlug === 'physical' ? attackerStats.atk : attackerStats.spa
-    const def = info.classSlug === 'physical' ? defenderSet?.stats?.def : defenderSet?.stats?.spd
-    const stab = typesOf(attackerSet).includes(info.type)
-    const effectiveness = typeEffectiveness(typeChart, info.type, typesOf(defenderSet))
-    const args = {
-      power: info.power,
-      attack: atk || 1,
-      defense: def || 1,
-      stab,
-      effectiveness,
-    }
-    const damage = expectedDamage(args)
-    if (damage > best.damage) {
-      best = {
-        damage,
-        min: minDamage(args),
-        move: info,
-        slot: entry.slot,
-        priority: info.priority || 0,
-        accuracy: info.accuracy || 100,
-      }
-    }
+export function makeChoiceRng(seed, salt = 1) {
+  const parts = Array.isArray(seed) ? seed.map((part) => Number(part) || 0) : [Number(seed) || 1]
+  let state = (Number(salt) || 1) >>> 0
+  for (const part of parts) {
+    state = Math.imul(state ^ (part >>> 0), 0x9e3779b1)
   }
-  return best
-}
-
-function statusMoveChoice(activeMoves, foe, selfHpRatio, boosts) {
-  const ids = activeMoves.filter((entry) => !entry.disabled).map((entry) => ({
-    ...entry,
-    id: toID(entry.id || entry.move),
-  }))
-  const has = (id) => ids.find((entry) => entry.id === id)
-  if (selfHpRatio <= 0.4) {
-    const heal = ids.find((entry) =>
-      ['recover', 'softboiled', 'roost', 'moonlight', 'morningsun', 'synthesis', 'shoreup', 'slackoff', 'milkdrink'].includes(
-        entry.id,
-      ),
-    )
-    if (heal) return heal
+  state = (state || 1) >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = state
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-  if (selfHpRatio > 0.6 && !(boosts?.atk > 0 || boosts?.spa > 0 || boosts?.spe > 0)) {
-    const boost = ids.find((entry) =>
-      ['swordsdance', 'nastyplot', 'calmmind', 'dragondance', 'quiverdance', 'bulkup'].includes(entry.id),
-    )
-    if (boost) return boost
-  }
-  if (!foe?.status) {
-    const status = ids.find((entry) =>
-      ['willowisp', 'thunderwave', 'toxic', 'spore', 'sleeppowder', 'stunspore', 'glare', 'nuzzle'].includes(entry.id),
-    )
-    if (status) return status
-  }
-  return has('protect') || has('detect') || null
 }
 
 function legalSwitches(request) {
@@ -115,70 +49,30 @@ function legalSwitches(request) {
     })
 }
 
-function matchupScore(mySet, myMon, foeSet, foe, typeChart) {
-  if (!mySet || !foeSet) return 0
-  const myMoves = (mySet.moves || []).map((move, index) => ({
-    slot: index + 1,
-    move: move.name,
-    id: move.slug,
-    disabled: false,
-  }))
-  const foeMoves = (foeSet.moves || []).map((move, index) => ({
-    slot: index + 1,
-    move: move.name,
-    id: move.slug,
-    disabled: false,
-  }))
-  const outgoing = bestHit(mySet, mySet.stats || myMon?.stats, foeSet, foe?.hp, typeChart, myMoves)
-  const incoming = bestHit(foeSet, foeSet.stats, mySet, parseHp(myMon?.condition).hp, typeChart, foeMoves)
-  const mySpe = mySet.stats?.spe || myMon?.stats?.spe || 0
-  const foeSpe = foeSet.stats?.spe || 0
-  const myHp = parseHp(myMon?.condition).hp
-  const foeHp = foe?.hp || foeSet.stats?.hp || 1
-  let score = outgoing.damage / Math.max(1, incoming.damage)
-  if (outgoing.min >= foeHp) score += mySpe >= foeSpe || outgoing.priority > 0 ? 8 : 3
-  if (incoming.min >= myHp && foeSpe > mySpe && outgoing.priority <= 0) score -= 6
-  return score
-}
-
 export function pickLead(request, ctx) {
   const pokemon = request.side?.pokemon || []
-  let bestSlot = 1
-  let best = -Infinity
-  for (let i = 0; i < pokemon.length; i += 1) {
-    const set = setByIdent(ctx.mySets, pokemon[i])
-    let total = 0
-    for (const foeSet of ctx.theirSets || []) {
-      total += matchupScore(set, pokemon[i], foeSet, { hp: foeSet.stats?.hp }, ctx.typeChart)
-    }
-    if (total > best) {
-      best = total
-      bestSlot = i + 1
-    }
+  const slots = pokemon.map((_, index) => index + 1)
+  const random = rngOf(ctx)
+  for (let i = slots.length - 1; i > 0; i -= 1) {
+    const j = Math.min(i, Math.floor(random() * (i + 1)))
+    const swap = slots[i]
+    slots[i] = slots[j]
+    slots[j] = swap
   }
-  if (bestSlot === 1) return 'default'
-  const rest = [1, 2, 3, 4, 5, 6].filter((slot) => slot !== bestSlot && slot <= pokemon.length)
-  return `team ${bestSlot}${rest.join('')}`
+  if (!slots.length || slots.every((slot, index) => slot === index + 1)) return 'default'
+  return `team ${slots.join('')}`
 }
 
 export function pickForceSwitch(request, ctx) {
+  const random = rngOf(ctx)
   const chosen = []
   const choices = (request.forceSwitch || []).map((mustSwitch) => {
     if (!mustSwitch) return 'pass'
     const options = legalSwitches(request).filter((entry) => !chosen.includes(entry.slot))
     if (!options.length) return 'pass'
-    let best = options[0]
-    let bestScore = -Infinity
-    for (const option of options) {
-      const set = setByIdent(ctx.mySets, option.mon)
-      const score = matchupScore(set, option.mon, ctx.foeSet, ctx.foe, ctx.typeChart)
-      if (score > bestScore) {
-        bestScore = score
-        best = option
-      }
-    }
-    chosen.push(best.slot)
-    return `switch ${best.slot}`
+    const pick = sample(options, random)
+    chosen.push(pick.slot)
+    return `switch ${pick.slot}`
   })
   return choices.join(', ')
 }
@@ -189,64 +83,16 @@ export function pickMoveOrSwitch(request, ctx) {
   const self = pokemon.find((mon) => mon.active) || pokemon[0]
   if (!active || !self || parseHp(self.condition).fainted) return 'pass'
 
-  const moves = (active.moves || []).map((entry, index) => ({
-    ...entry,
-    slot: index + 1,
-    disabled: Boolean(entry.disabled),
-  }))
-  const legalMoves = moves.filter((entry) => !entry.disabled)
-  if (!legalMoves.length && active.trapped) return 'move 1'
-  const mySet = setByIdent(ctx.mySets, self)
-  const foeSet = ctx.foeSet
-  const hp = parseHp(self.condition)
-  const hit = bestHit(mySet, self.stats || mySet?.stats, foeSet, ctx.foe?.hp, ctx.typeChart, legalMoves)
-  const foeMoves = (foeSet?.moves || []).map((move, index) => ({
-    slot: index + 1,
-    move: move.name,
-    id: move.slug,
-    disabled: false,
-  }))
-  const incoming = bestHit(foeSet, foeSet?.stats, mySet, hp.hp, ctx.typeChart, foeMoves)
-  const mySpe = self.stats?.spe || mySet?.stats?.spe || 0
-  const foeSpe = foeSet?.stats?.spe || 0
-  const canKoFirst =
-    hit.min >= (ctx.foe?.hp || 1) && (hit.priority > 0 || mySpe >= foeSpe || incoming.min < hp.hp)
-  const wouldBeKoedFirst = incoming.min >= hp.hp && foeSpe > mySpe && hit.priority <= 0 && hit.min < (ctx.foe?.hp || 1)
-
+  const legalMoves = (active.moves || [])
+    .map((entry, index) => ({ ...entry, slot: index + 1, disabled: Boolean(entry.disabled) }))
+    .filter((entry) => !entry.disabled)
   const switches = active.trapped ? [] : legalSwitches(request)
-  const currentScore = matchupScore(mySet, self, foeSet, ctx.foe, ctx.typeChart)
-  let bestSwitch = null
-  let bestSwitchScore = currentScore + 0.8
-  for (const option of switches) {
-    const set = setByIdent(ctx.mySets, option.mon)
-    const score = matchupScore(set, option.mon, foeSet, ctx.foe, ctx.typeChart)
-    if (score > bestSwitchScore) {
-      bestSwitchScore = score
-      bestSwitch = option
-    }
-  }
+  const random = rngOf(ctx)
+  const canPivot = switches.length > 0 && (ctx.switchesInRow || 0) < 2
 
-  const tooManySwitches = (ctx.switchesInRow || 0) >= 2
-  if (!canKoFirst && bestSwitch && (wouldBeKoedFirst || currentScore < 0.45) && !tooManySwitches) {
-    return `switch ${bestSwitch.slot}`
-  }
-
-  const selfRatio = hp.hp / hp.max
-  const support = statusMoveChoice(legalMoves, ctx.foe, selfRatio, ctx.boosts)
-  if (support && !canKoFirst) {
-    const id = toID(support.id || support.move)
-    if (['protect', 'detect', 'spikyshield', 'banefulbunker', 'silktrap'].includes(id)) {
-      if (incoming.damage > hp.hp * 0.45 && ctx.lastProtectTurn !== ctx.turn) {
-        return `move ${support.slot}`
-      }
-    } else if (hit.damage < hp.max * 0.18 || selfRatio <= 0.4) {
-      return `move ${support.slot}`
-    }
-  }
-
-  if (hit.move) return `move ${hit.slot}`
-  if (legalMoves[0]) return `move ${legalMoves[0].slot}`
-  if (bestSwitch) return `switch ${bestSwitch.slot}`
+  if (switches.length && !legalMoves.length) return `switch ${sample(switches, random).slot}`
+  if (canPivot && random() < RANDOM_SWITCH_CHANCE) return `switch ${sample(switches, random).slot}`
+  if (legalMoves.length) return `move ${sample(legalMoves, random).slot}`
   return 'move 1'
 }
 
@@ -265,6 +111,7 @@ export class SmartPlayer extends BattleStreams.BattlePlayer {
     this.theirSets = options.theirSets || []
     this.typeChart = options.typeChart || {}
     this.sideId = options.sideId || 'p1'
+    this.random = options.random || makeChoiceRng(options.seed || 1, this.sideId === 'p2' ? 2 : 1)
     this.foe = { species: '', hp: 1, max: 1, status: '' }
     this.foeSet = options.theirSets?.[0] || null
     this.switchesInRow = 0
@@ -328,13 +175,11 @@ export class SmartPlayer extends BattleStreams.BattlePlayer {
       switchesInRow: this.switchesInRow,
       lastProtectTurn: this.lastProtectTurn,
       turn: this.turn,
+      random: this.random,
     })
     if (!choice) return
     if (choice.startsWith('switch')) this.switchesInRow += 1
     else this.switchesInRow = 0
-    if (choice.includes('move') && /protect|detect/.test(choice) === false) {
-      /* keep */
-    }
     const moveName = request.active?.[0]?.moves?.[Number(choice.replace(/\D/g, '')) - 1]
     if (moveName && ['protect', 'detect'].includes(toID(moveName.id || moveName.move))) {
       this.lastProtectTurn = this.turn
@@ -355,5 +200,3 @@ export class SmartPlayer extends BattleStreams.BattlePlayer {
     return option ? `switch ${option.slot}` : 'move 1'
   }
 }
-
-export { ALLOW_TERA }

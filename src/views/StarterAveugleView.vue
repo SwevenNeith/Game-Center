@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BattleResults from '../components/BattleResults.vue'
+import LoadingHint from '../components/LoadingHint.vue'
 import EvolutionChoice from '../components/EvolutionChoice.vue'
 import InfoFlagsPanel from '../components/InfoFlagsPanel.vue'
 import InviteFriendMenu from '../components/InviteFriendMenu.vue'
@@ -34,7 +35,10 @@ import {
 import {
   fillFrenchNames,
   getPokemonDetails,
+  loadPreview,
   loadPokedexIndex,
+  localPreview,
+  previewNeedsNetwork,
   resolveStartersByIds,
   searchPokemon,
   starterArtworkUrl,
@@ -45,6 +49,8 @@ import {
   getFinalEvolutions,
   loadTypeChart,
   makeSeed,
+  MAX_BATTLES,
+  MIN_BATTLES,
   runBattleCampaign,
   warmupBattleWorker,
 } from '../services/battle/index.js'
@@ -102,6 +108,8 @@ const savingPick = ref(false)
 const savingStart = ref(false)
 const localFlags = ref(defaultInfoFlags())
 const detailsById = ref({})
+const previewLoading = ref({})
+const previewTicket = new Map()
 const lieSearchOpen = ref(false)
 const assigningLie = ref(false)
 const pendingLie = ref(null)
@@ -212,7 +220,10 @@ const canRestartMatch = computed(
 const canPeekTeams = computed(
   () => Boolean(invite.value && myRole.value && gameState.value.status !== 'naming'),
 )
-const inspectPokemon = computed(() => (inspectId.value ? detailsById.value[inspectId.value] || null : null))
+const inspectPokemon = computed(() => {
+  const detail = inspectId.value ? detailsById.value[inspectId.value] : null
+  return detail?.complete ? detail : null
+})
 const picking = computed(() => isPicking(gameState.value))
 const infoPhase = computed(() => Boolean(invite.value && isInfoPhase(gameState.value)))
 const showFlags = computed(
@@ -651,25 +662,104 @@ watch(query, (value) => {
   scheduleSearch(value)
 })
 
+function starterItem(id) {
+  const numeric = Number(id)
+  return (
+    myProposals.value.find((item) => Number(item.id) === numeric) ||
+    myTeam.value.find((item) => Number(item.id) === numeric) ||
+    theirTeam.value.find((item) => Number(item.id) === numeric) ||
+    (myLie.value && Number(myLie.value.id) === numeric ? myLie.value : null) ||
+    (pendingLie.value && Number(pendingLie.value.id) === numeric ? pendingLie.value : null) ||
+    pokedex.value.find((item) => Number(item.id) === numeric) || { id: numeric }
+  )
+}
+
+function previewCovers(detail, flags) {
+  if (!detail) return false
+  if (detail.complete) return true
+  const got = detail.previewFlags || {}
+  return Object.entries(flags).every(([key, on]) => !on || got[key])
+}
+
 watch(
-  detailsNeeded,
-  async (ids) => {
-    const missing = ids.filter((id) => !detailsById.value[id])
-    if (!missing.length) return
-    const loaded = await Promise.all(
-      missing.map(async (id) => {
+  () =>
+    [
+      detailsNeeded.value.join(','),
+      Object.entries(infoFlags.value)
+        .filter(([, on]) => on)
+        .map(([key]) => key)
+        .join(','),
+    ].join('|'),
+  async () => {
+    const flags = infoFlags.value
+    const ids = detailsNeeded.value
+    const next = { ...detailsById.value }
+    let changed = false
+    const jobs = []
+    for (const id of ids) {
+      if (next[id]?.complete) continue
+      const local = localPreview(starterItem(id))
+      if (!next[id]) {
+        next[id] = local
+        changed = true
+      } else if (local.englishName && !next[id].englishName) {
+        next[id] = {
+          ...next[id],
+          englishName: local.englishName,
+          name: next[id].name || local.name,
+          slug: next[id].slug || local.slug,
+        }
+        changed = true
+      }
+      if (previewCovers(next[id], flags)) continue
+      if (!previewNeedsNetwork(flags)) {
+        next[id] = {
+          ...local,
+          ...next[id],
+          id: local.id,
+          name: next[id]?.name || local.name,
+          englishName: next[id]?.englishName || local.englishName,
+          previewFlags: {
+            ...(next[id]?.previewFlags || {}),
+            number: true,
+            englishName: true,
+          },
+        }
+        changed = true
+        continue
+      }
+      jobs.push(id)
+    }
+    if (changed) detailsById.value = next
+    await Promise.all(
+      jobs.map(async (id) => {
+        const ticket = (previewTicket.get(id) || 0) + 1
+        previewTicket.set(id, ticket)
+        previewLoading.value = { ...previewLoading.value, [id]: true }
         try {
-          return [id, await getPokemonDetails(id)]
+          const preview = await loadPreview(starterItem(id), flags)
+          if (previewTicket.get(id) !== ticket || detailsById.value[id]?.complete) return
+          detailsById.value = { ...detailsById.value, [id]: preview }
         } catch {
-          return null
+          if (previewTicket.get(id) !== ticket) return
+          const current = detailsById.value[id] || localPreview(starterItem(id))
+          detailsById.value = {
+            ...detailsById.value,
+            [id]: {
+              ...current,
+              previewFlags: {
+                ...(current.previewFlags || {}),
+                ...Object.fromEntries(Object.keys(flags).map((key) => [key, true])),
+              },
+            },
+          }
+        } finally {
+          if (previewTicket.get(id) === ticket) {
+            previewLoading.value = { ...previewLoading.value, [id]: false }
+          }
         }
       }),
     )
-    const next = { ...detailsById.value }
-    for (const entry of loaded) {
-      if (entry) next[entry[0]] = entry[1]
-    }
-    detailsById.value = next
   },
   { immediate: true },
 )
@@ -692,18 +782,20 @@ watch(
   () => [evolving.value, waitingForCombat.value, myTeam.value.map((item) => item.id).join(',')].join('|'),
   async () => {
     if ((!evolving.value && !waitingForCombat.value) || !myRole.value) return
-    for (const item of myTeam.value) {
-      if (evoByFromId.value[item.id]) continue
-      try {
-        const data = await getFinalEvolutions(item.id)
-        evoByFromId.value = { ...evoByFromId.value, [item.id]: data }
-      } catch (error) {
-        evoByFromId.value = {
-          ...evoByFromId.value,
-          [item.id]: { options: [], error: error.message || 'Évolution introuvable.' },
+    await Promise.all(
+      myTeam.value.map(async (item) => {
+        if (evoByFromId.value[item.id]) return
+        try {
+          const data = await getFinalEvolutions(item.id)
+          evoByFromId.value = { ...evoByFromId.value, [item.id]: data }
+        } catch (error) {
+          evoByFromId.value = {
+            ...evoByFromId.value,
+            [item.id]: { options: [], error: error.message || 'Évolution introuvable.' },
+          }
         }
-      }
-    }
+      }),
+    )
     await applyAutoEvolutions()
   },
 )
@@ -822,8 +914,8 @@ async function startBattle() {
         status: 'running',
         played: 0,
         progress: 0,
-        minBattles: 40,
-        maxBattles: 300,
+        minBattles: MIN_BATTLES,
+        maxBattles: MAX_BATTLES,
       }),
     })
     if (started.success) invite.value = started.invite
@@ -940,14 +1032,11 @@ async function inspectPokemonById(id) {
   const pokemonId = Number(id)
   if (!pokemonId) return
   inspectError.value = ''
-  if (!inspectId.value) inspectId.value = pokemonId
-  if (detailsById.value[pokemonId]) {
-    inspectId.value = pokemonId
-    return
-  }
+  inspectId.value = pokemonId
+  if (detailsById.value[pokemonId]?.complete) return
   inspectLoading.value = true
   try {
-    const details = await getPokemonDetails(pokemonId)
+    const details = await getPokemonDetails(pokemonId, { includeMoves: false })
     detailsById.value = { ...detailsById.value, [pokemonId]: details }
     inspectId.value = pokemonId
   } catch (error) {
@@ -963,11 +1052,29 @@ function closeInspect() {
 }
 
 async function selectPokemon(entry) {
-  loadingDetails.value = true
   detailsError.value = ''
   suggestions.value = []
   skipNextSearch = true
   query.value = entry.fr || entry.en || entry.slug
+  const flags = infoFlags.value
+  if (showDraw.value) {
+    selected.value = localPreview(entry)
+    if (!previewNeedsNetwork(flags)) {
+      loadingDetails.value = false
+      return
+    }
+    loadingDetails.value = true
+    try {
+      selected.value = await loadPreview(entry, flags)
+    } catch (err) {
+      detailsError.value = err.message || 'Impossible de charger ce Pokémon.'
+    } finally {
+      loadingDetails.value = false
+    }
+    return
+  }
+  loadingDetails.value = true
+  selected.value = localPreview(entry)
   try {
     selected.value = await getPokemonDetails(entry.id)
   } catch (err) {
@@ -1116,6 +1223,7 @@ onUnmounted(() => {
       v-if="showDraw"
       :pokemon="myProposals"
       :details-by-id="detailsById"
+      :details-loading="previewLoading"
       :flags="infoFlags"
       :friend-name="friendName"
       :round="gameState.round"
@@ -1146,7 +1254,7 @@ onUnmounted(() => {
           />
           <button type="submit">Chercher</button>
         </form>
-        <p v-if="searching" class="hint">Recherche…</p>
+        <LoadingHint v-if="searching" compact label="Recherche…" />
         <ul v-if="suggestions.length" class="suggestions">
           <li v-for="item in suggestions" :key="item.id">
             <button type="button" @click="selectPokemon(item)">
@@ -1156,7 +1264,7 @@ onUnmounted(() => {
           </li>
         </ul>
         <p v-if="lieError || detailsError" class="error">{{ lieError || detailsError }}</p>
-        <p v-else-if="loadingDetails" class="hint">Chargement de la fiche…</p>
+        <LoadingHint v-else-if="loadingDetails" compact label="Chargement des infos…" />
         <div v-if="selected && !loadingDetails" class="lie-choice">
           <div class="pick-preview">
             <img :src="starterArtworkUrl(selected.id)" :alt="selected.name || selected.fr" />
@@ -1168,7 +1276,9 @@ onUnmounted(() => {
         <button type="button" class="lie-cancel" @click="resetLieSearch">Annuler</button>
       </template>
     </StarterDraw>
-    <p v-else-if="dealing" class="friend-banner">Préparation de la manche…</p>
+    <div v-else-if="dealing" class="friend-banner">
+      <LoadingHint label="Préparation de la manche…" />
+    </div>
 
     <EvolutionChoice
       v-if="evolving || waitingForCombat"
@@ -1186,9 +1296,12 @@ onUnmounted(() => {
       readonly
       @inspect="inspectPokemonById"
     />
-    <p v-if="generatingSets || (evolving && bothFinalsChosen(gameState) && !bothSetsReady(gameState))" class="friend-banner">
-      Préparation des sets de combat…
-    </p>
+    <div
+      v-if="generatingSets || (evolving && bothFinalsChosen(gameState) && !bothSetsReady(gameState))"
+      class="friend-banner"
+    >
+      <LoadingHint label="Préparation des sets de combat…" />
+    </div>
 
     <div v-if="previewing || battling || gameOver" class="recap-wrap">
       <TeamSetRecap
@@ -1280,8 +1393,8 @@ onUnmounted(() => {
         />
         <button type="submit">Chercher</button>
       </form>
-      <p v-if="searching" class="hint">Recherche…</p>
-      <p v-else-if="!indexReady" class="hint">Chargement du Pokédex…</p>
+      <LoadingHint v-if="searching" compact label="Recherche…" />
+      <LoadingHint v-else-if="!indexReady" label="Chargement du Pokédex…" />
 
       <ul v-if="suggestions.length" class="suggestions">
         <li v-for="item in suggestions" :key="item.id">
@@ -1293,14 +1406,30 @@ onUnmounted(() => {
       </ul>
 
       <p v-if="detailsError" class="error">{{ detailsError }}</p>
-      <p v-else-if="loadingDetails" class="hint">Chargement de la fiche…</p>
+      <div v-else-if="loadingDetails" class="fiche-wait">
+        <img v-if="selected?.id" :src="starterArtworkUrl(selected.id)" alt="" />
+        <LoadingHint label="Chargement de la fiche…" />
+      </div>
 
-      <PokemonFiche v-if="selected && !loadingDetails" :pokemon="selected" />
+      <PokemonFiche v-if="selected?.complete && !loadingDetails" :pokemon="selected" />
     </section>
   </div>
 </template>
 
 <style scoped>
+.fiche-wait {
+  display: grid;
+  justify-items: center;
+  gap: 0.35rem;
+  margin-top: 0.8rem;
+}
+
+.fiche-wait img {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+}
+
 .game-page {
   --game-accent: var(--teal);
   --game-text: var(--ink);

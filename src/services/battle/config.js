@@ -4,8 +4,18 @@ export const BATTLE_LEVEL = 50
 export const EV_EACH = 84
 export const IV_EACH = 31
 
-export const MIN_BATTLES = 40
-export const MAX_BATTLES = 300
+/**
+ * Nombre de combats joués à chaque fois. Pas d’arrêt anticipé :
+ * un camp en tête ne coupe pas les autres ordres d’entrée ni les autres attaques.
+ */
+export const BATTLE_COUNT = 500
+export const MIN_BATTLES = BATTLE_COUNT
+export const MAX_BATTLES = BATTLE_COUNT
+/**
+ * Chance, à un tour normal, de sortir pour un Pokémon du banc encore en vie.
+ * Le remplaçant et l’attaque sont tirés au sort. Deux changements d’affilée au maximum.
+ */
+export const RANDOM_SWITCH_CHANCE = 0.2
 export const BATCH_SIZE = 20
 /** Fréquence de yield UI (1 combat synchrone à la fois : plus rapide qu’en parallèle sur un thread). */
 export const SIM_CONCURRENCY = 1
@@ -19,8 +29,8 @@ export const SUPPORT_SLOT_CHANCE = 0.55
 export const ALLOW_TERA = false
 
 /**
- * L’IA connaît les sets complets des deux équipes (stats, attaques, talent, objet).
- * Passe à true plus tard pour n’utiliser que ce que le simulateur révèle en combat.
+ * Les choix (ordre d’entrée, changement, attaque) sont tirés au sort.
+ * Ils ne dépendent plus des sets adverses.
  */
 export const FOG_OF_WAR = false
 

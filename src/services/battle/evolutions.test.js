@@ -190,6 +190,94 @@ describe('évolutions finales', () => {
     assert.deepEqual(result.options.map((item) => item.slug).sort(), ['gallade', 'gardevoir'])
   })
 
+  it('propose les formes de Raichu, même si Raichu est déjà final', async () => {
+    globalThis.fetch = (url) => {
+      const path = String(url)
+      if (path.includes('pokemon-species/raichu') || path.includes('pokemon-species/26')) {
+        return json(species('raichu', 26, ['raichu', 'raichu-alola']))
+      }
+      if (path.includes('evolution-chain/raichu')) return json(chain('raichu', []))
+      if (path.includes('/pokemon/raichu-alola')) return json(pokemon('raichu-alola', 10100))
+      if (path.includes('/pokemon/raichu') || path.includes('/pokemon/26')) return json(pokemon('raichu', 26))
+      if (path.includes('pokemon-form/raichu-alola')) {
+        return json({
+          ...form('raichu-alola'),
+          form_names: [{ language: { name: 'fr' }, name: "Raichu d'Alola" }],
+        })
+      }
+      if (path.includes('pokemon-form/raichu')) return json(form('raichu'))
+      if (path.includes('lunala')) return json(pokemon('lunala', 792))
+      return json({})
+    }
+    const result = await getFinalEvolutions(26)
+    assert.equal(result.auto, null)
+    assert.equal(result.locked, false)
+    assert.deepEqual(result.options.map((item) => item.slug).sort(), ['raichu', 'raichu-alola'])
+    assert.equal(result.options.find((item) => item.slug === 'raichu-alola').name, "Raichu d'Alola")
+  })
+
+  it('propose aussi Raichu d’Alola depuis Pichu', async () => {
+    globalThis.fetch = (url) => {
+      const path = String(url)
+      if (path.includes('pokemon-species/pichu')) return json(species('pichu', 172))
+      if (path.includes('evolution-chain/pichu')) {
+        return json({
+          chain: {
+            species: { name: 'pichu', url: 'https://pokeapi.co/api/v2/pokemon-species/pichu/' },
+            evolves_to: [
+              {
+                species: { name: 'pikachu', url: 'https://pokeapi.co/api/v2/pokemon-species/pikachu/' },
+                evolves_to: [
+                  { species: { name: 'raichu', url: 'https://pokeapi.co/api/v2/pokemon-species/raichu/' }, evolves_to: [] },
+                ],
+              },
+            ],
+          },
+        })
+      }
+      if (path.includes('pokemon-species/raichu')) return json(species('raichu', 26, ['raichu', 'raichu-alola']))
+      if (path.includes('/pokemon/raichu-alola')) return json(pokemon('raichu-alola', 10100))
+      if (path.includes('/pokemon/raichu')) return json(pokemon('raichu', 26))
+      if (path.includes('pokemon-form/raichu-alola')) return json(form('raichu-alola'))
+      if (path.includes('pokemon-form/raichu')) return json(form('raichu'))
+      return json({})
+    }
+    const result = await getFinalEvolutions('pichu')
+    assert.deepEqual(result.options.map((item) => item.slug).sort(), ['raichu', 'raichu-alola'])
+  })
+
+  it('ne propose pas Lunala quand on a déjà Solgaleo', async () => {
+    globalThis.fetch = (url) => {
+      const path = String(url)
+      if (path.includes('pokemon-species/solgaleo') || path.includes('pokemon-species/791')) {
+        return json(species('solgaleo', 791))
+      }
+      if (path.includes('evolution-chain/solgaleo')) {
+        return json({
+          chain: {
+            species: { name: 'cosmog', url: 'https://pokeapi.co/api/v2/pokemon-species/cosmog/' },
+            evolves_to: [
+              {
+                species: { name: 'cosmoem', url: 'https://pokeapi.co/api/v2/pokemon-species/cosmoem/' },
+                evolves_to: [
+                  { species: { name: 'solgaleo', url: 'https://pokeapi.co/api/v2/pokemon-species/solgaleo/' }, evolves_to: [] },
+                  { species: { name: 'lunala', url: 'https://pokeapi.co/api/v2/pokemon-species/lunala/' }, evolves_to: [] },
+                ],
+              },
+            ],
+          },
+        })
+      }
+      if (path.includes('/pokemon/solgaleo') || path.includes('/pokemon/791')) return json(pokemon('solgaleo', 791))
+      if (path.includes('pokemon-form/solgaleo')) return json(form('solgaleo'))
+      if (path.includes('lunala')) return json(pokemon('lunala', 792))
+      return json({})
+    }
+    const result = await getFinalEvolutions(791)
+    assert.equal(result.auto.slug, 'solgaleo')
+    assert.equal(result.options.some((item) => item.slug === 'lunala'), false)
+  })
+
   it('laisse un Pokémon sans évolution tel quel (Métamorph)', async () => {
     globalThis.fetch = (url) => {
       const path = String(url)
