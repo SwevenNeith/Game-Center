@@ -106,6 +106,7 @@ export function resumeSummary(invite) {
       return friend ? `Manche en cours avec ${friend}` : 'Manche en cours'
     }
     if (state.status === 'recap') return friend ? `Récap avec ${friend}` : 'Récap de la manche'
+    if (state.status === 'finished') return friend ? `Partie terminée avec ${friend}` : 'Partie terminée'
     return friend ? `En cours avec ${friend}` : 'Partie en cours'
   }
   if (invite.game_id === WHOS_THAT_GAME_ID) {

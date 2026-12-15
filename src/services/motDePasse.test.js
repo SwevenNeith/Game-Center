@@ -119,6 +119,7 @@ describe('état Mot de Passe', () => {
     const swapped = advanceAfterRecap(failed, ['z'])
     assert.equal(swapped.clueGiver, 'guest')
     assert.equal(swapped.roundIndex, 1)
+    assert.equal(swapped.passes, 0)
 
     let last = playing(['a', 'b', 'c', 'd', 'e'], 4)
     for (let count = 0; count < 5; count += 1) last = judgeWord(last, 'ok')
@@ -126,8 +127,18 @@ describe('état Mot de Passe', () => {
     assert.equal(cycle.clueGiver, 'guest')
     assert.equal(cycle.roundIndex, 0)
     assert.equal(cycle.status, 'word')
+    assert.equal(cycle.passes, 1)
     assert.equal(cycle.usedWords.includes('a'), true)
     assert.equal(cycle.usedWords.includes('maison'), true)
+
+    const done = advanceAfterRecap(
+      { ...cycle, status: 'recap', roundIndex: 4, roundEnd: 'success' },
+      ['autre'],
+    )
+    assert.equal(done.status, 'finished')
+    assert.equal(done.passes, 1)
+    assert.equal(done.words[0].text, 'maison')
+    assert.equal(restartMotDePasse(done).status, 'lobby')
   })
 
   it('recommence en gardant les noms', () => {
@@ -140,7 +151,12 @@ describe('état Mot de Passe', () => {
   })
 
   it('pioche des mots français différents', () => {
-    assert.equal(FRENCH_WORDS.length > 20000, true)
+    assert.equal(FRENCH_WORDS.length > 2500, true)
+    assert.equal(FRENCH_WORDS.length < 5000, true)
+    assert.equal(FRENCH_WORDS.includes('maison'), true)
+    assert.equal(FRENCH_WORDS.some((word) => word.includes('-')), false)
+    assert.equal(FRENCH_WORDS.includes('kursaal'), false)
+    assert.equal(FRENCH_WORDS.includes('bout-rimé'), false)
     assert.equal(FRENCH_WORDS.includes('nazi'), false)
     const first = pickWords(9, [], () => 0.2)
     const second = pickWords(8, first, () => 0.2)

@@ -8,7 +8,7 @@ export const ROUNDS = [
   { need: 5, total: 5 },
 ]
 
-const STATUSES = ['naming', 'lobby', 'word', 'playing', 'recap', 'ended']
+const STATUSES = ['naming', 'lobby', 'word', 'playing', 'recap', 'finished', 'ended']
 
 function emptyPlayer() {
   return { playerName: '', ready: false }
@@ -29,6 +29,7 @@ export function emptyMotDePasseState() {
     startedAt: null,
     roundEnd: '',
     usedWords: [],
+    passes: 0,
   }
 }
 
@@ -70,6 +71,7 @@ export function parseMotDePasseState(invite) {
     startedAt: raw.startedAt || null,
     roundEnd: ['success', 'impossible', 'time'].includes(raw.roundEnd) ? raw.roundEnd : '',
     usedWords: Array.isArray(raw.usedWords) ? raw.usedWords.map((word) => String(word)) : [],
+    passes: Number(raw.passes) === 1 ? 1 : 0,
   }
 }
 
@@ -183,11 +185,18 @@ export function advanceAfterRecap(state, words) {
   if (state?.status !== 'recap') return cloneMotDePasseState(state)
   const next = cloneMotDePasseState(state)
   const last = next.roundIndex >= ROUNDS.length - 1
+  if (next.roundEnd === 'success' && last && next.passes >= 1) {
+    next.status = 'finished'
+    next.endsAt = null
+    next.startedAt = null
+    return next
+  }
   if (next.roundEnd === 'success' && !last) {
     next.roundIndex += 1
   } else if (next.roundEnd === 'success') {
     next.clueGiver = otherRole(next.clueGiver)
     next.roundIndex = 0
+    next.passes = 1
   } else {
     next.clueGiver = otherRole(next.clueGiver)
   }

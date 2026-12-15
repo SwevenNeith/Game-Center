@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import InviteFriendMenu from '../components/InviteFriendMenu.vue'
 import { pickWords } from '../services/frenchWords.js'
+import { bannedReportWords, listWordReports, saveWordReport } from '../services/motDePasseReports.js'
+import { lookupDefinition } from '../services/wordDefinition.js'
 import {
   endInvite,
   fetchActiveInviteForDevice,
@@ -53,6 +55,14 @@ const savingName = ref(false)
 const saving = ref(false)
 const now = ref(Date.now())
 const confirmAction = ref('')
+const reports = ref([])
+const reportsOpen = ref(false)
+const reportsError = ref('')
+const reportsLoading = ref(false)
+const definitionFor = ref('')
+const definitionText = ref('')
+const reportingWord = ref('')
+const reportedNotice = ref('')
 let opening = false
 let expiring = false
 let tick = 0
@@ -101,16 +111,33 @@ const dotsLabel = computed(() => {
 })
 const clueName = computed(() => gameState.value[gameState.value.clueGiver]?.playerName || 'Ton ami')
 const iAmReady = computed(() => Boolean(myRole.value && gameState.value[myRole.value]?.ready))
-const swapsRoles = computed(() => gameState.value.roundEnd !== 'success')
-const nextLabel = computed(() => (swapsRoles.value ? 'Inverser les rôles' : 'Suivant'))
+const endsMatch = computed(
+  () =>
+    gameState.value.roundEnd === 'success' &&
+    gameState.value.roundIndex >= ROUNDS.length - 1 &&
+    gameState.value.passes >= 1,
+)
+const nextLabel = computed(() => {
+  if (endsMatch.value) return 'Terminer'
+  if (gameState.value.roundEnd !== 'success') return 'Inverser les rôles'
+  return 'Suivant'
+})
 const recapText = computed(() => {
-  if (gameState.value.roundEnd === 'success' && gameState.value.roundIndex >= ROUNDS.length - 1) {
-    return '5 mots validés. Les rôles s’inversent et on repart à 5 sur 9.'
+  const state = gameState.value
+  const last = state.roundIndex >= ROUNDS.length - 1
+  if (state.roundEnd === 'success' && last && state.passes >= 1) {
+    return '5 mots validés. Vous avez tous les deux fait deviner.'
   }
-  if (gameState.value.roundEnd === 'success') return '5 mots validés.'
-  if (gameState.value.roundEnd === 'time') return 'Temps écoulé avant 5 mots validés.'
+  if (state.roundEnd === 'success' && last) {
+    const role = state.clueGiver === 'host' ? 'guest' : 'host'
+    const name = state[role]?.playerName || 'L’autre joueur'
+    return `5 mots validés. ${name} fait deviner à son tour, à partir de 5 sur 9.`
+  }
+  if (state.roundEnd === 'success') return '5 mots validés.'
+  if (state.roundEnd === 'time') return 'Temps écoulé avant 5 mots validés.'
   return 'Plus possible d’atteindre 5 mots validés.'
 })
+const bannedWords = computed(() => bannedReportWords(reports.value))
 
 const inviteExtra = computed(() => {
   const state = emptyMotDePasseState()
@@ -192,7 +219,8 @@ async function maybeOpenRound(source = invite.value) {
   if (state.status !== 'lobby' || !bothReady(state) || !bothNamed(state)) return
   opening = true
   const giver = Math.random() < 0.5 ? 'host' : 'guest'
-  const words = pickWords(ROUNDS[0].total, state.usedWords)
+  await reloadReports()
+  const words = drawWords(ROUNDS[0].total, state.usedWords)
   await patchState((latest) => {
     if (latest.status !== 'lobby' || !bothReady(latest)) return latest
     return dealRound({ ...latest, clueGiver: giver, roundIndex: 0 }, words)
@@ -238,19 +266,112 @@ async function onStart() {
 
 async function onJudge(result) {
   if (!isClueGiver.value || saving.value) return
+  definitionFor.value = ''
+  reportedNotice.value = ''
   saving.value = true
   await patchState((state) => judgeWord(state, result))
   saving.value = false
+}
+
+function drawWords(count, used) {
+  return pickWords(count, [...(used || []), ...bannedWords.value])
+}
+
+function isReported(word) {
+  return bannedWords.value.includes(String(word || '').toLowerCase())
+}
+
+async function reloadReports() {
+  const result = await listWordReports()
+  if (result.success) {
+    reports.value = result.reports
+    reportsError.value = ''
+  } else {
+    reportsError.value = result.message
+  }
+  return result
+}
+
+async function onDefinition(word) {
+  if (!word) return
+  if (definitionFor.value === word) {
+    definitionFor.value = ''
+    return
+  }
+  definitionFor.value = word
+  definitionText.value = 'Recherche…'
+  const text = await lookupDefinition(word)
+  if (definitionFor.value !== word) return
+  definitionText.value = text || 'Aucune définition trouvée.'
+}
+
+async function onReport(word) {
+  if (!word || reportingWord.value || isReported(word)) return
+  reportingWord.value = word
+  const known = definitionFor.value === word && definitionText.value !== 'Recherche…' ? definitionText.value : ''
+  const definition = known && known !== 'Aucune définition trouvée.' ? known : await lookupDefinition(word)
+  const result = await saveWordReport({ word, definition, active: true })
+  reportingWord.value = ''
+  if (!result.success) {
+    reportsError.value = result.message
+    reportsOpen.value = true
+    return
+  }
+  await reloadReports()
+  reportedNotice.value = `« ${word} » est signalé. Il ne reviendra plus.`
+}
+
+async function openReports() {
+  reportsOpen.value = true
+  reportsLoading.value = true
+  const result = await reloadReports()
+  reportsLoading.value = false
+  if (!result.success) return
+  for (const report of [...reports.value]) {
+    if (report.definition || !reportsOpen.value) continue
+    const text = await lookupDefinition(report.word)
+    if (!text || !reportsOpen.value) continue
+    const saved = await saveWordReport({ word: report.word, definition: text, active: report.active })
+    if (saved.success) {
+      reports.value = reports.value.map((item) =>
+        item.word === report.word ? { ...item, definition: text } : item,
+      )
+    }
+  }
+}
+
+async function toggleReport(report) {
+  const result = await saveWordReport({
+    word: report.word,
+    definition: report.definition,
+    active: !report.active,
+  })
+  if (!result.success) {
+    reportsError.value = result.message
+    return
+  }
+  await reloadReports()
 }
 
 async function onNext() {
   if (saving.value || gameState.value.status !== 'recap') return
   const state = gameState.value
   const last = state.roundIndex >= ROUNDS.length - 1
-  const roundIndex = state.roundEnd === 'success' && !last ? state.roundIndex + 1 : state.roundEnd === 'success' ? 0 : state.roundIndex
-  const words = pickWords(ROUNDS[roundIndex].total, state.usedWords)
+  const finishing = state.roundEnd === 'success' && last && state.passes >= 1
+  const roundIndex = state.roundEnd === 'success' && !last ? state.roundIndex + 1 : 0
   saving.value = true
+  if (!finishing) await reloadReports()
+  const words = finishing ? [] : drawWords(ROUNDS[roundIndex].total, state.usedWords)
   await patchState((latest) => advanceAfterRecap(latest, words))
+  saving.value = false
+}
+
+async function onNewGame() {
+  if (saving.value) return
+  saving.value = true
+  definitionFor.value = ''
+  reportedNotice.value = ''
+  await patchState((state) => restartMotDePasse(state))
   saving.value = false
 }
 
@@ -326,6 +447,7 @@ async function restoreSession() {
 
 onMounted(async () => {
   await purgeExpiredInvites()
+  await reloadReports()
   await restoreSession()
   tick = window.setInterval(() => {
     now.value = Date.now()
@@ -369,6 +491,8 @@ onUnmounted(() => {
     </p>
     <p v-else-if="inviteError" class="friend-banner friend-banner--error">{{ inviteError }}</p>
     <p v-if="endedNotice" class="friend-banner">{{ endedNotice }}</p>
+
+    <button type="button" class="tool-btn reports-btn" @click="openReports">Mots signalés</button>
 
     <div v-if="invite && myRole" class="match-tools">
       <button type="button" class="tool-btn" :disabled="saving" @click="confirmAction = 'restart'">
@@ -433,6 +557,28 @@ onUnmounted(() => {
 
       <template v-if="isClueGiver && gameState.status !== 'recap'">
         <p class="secret-word">{{ currentWord?.text }}</p>
+        <div v-if="currentWord" class="word-tools">
+          <button
+            type="button"
+            class="icon-btn"
+            :aria-expanded="definitionFor === currentWord.text"
+            aria-label="Définition"
+            @click="onDefinition(currentWord.text)"
+          >
+            i
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            :disabled="reportingWord === currentWord.text || isReported(currentWord.text)"
+            :aria-label="isReported(currentWord.text) ? 'Mot déjà signalé' : 'Signaler ce mot'"
+            @click="onReport(currentWord.text)"
+          >
+            {{ isReported(currentWord.text) ? 'Signalé' : '⚑' }}
+          </button>
+        </div>
+        <p v-if="definitionFor === currentWord?.text" class="definition">{{ definitionText }}</p>
+        <p v-if="reportedNotice" class="card-desc">{{ reportedNotice }}</p>
         <button
           v-if="gameState.status === 'word'"
           type="button"
@@ -463,8 +609,31 @@ onUnmounted(() => {
         <p class="recap-lead">{{ recapText }}</p>
         <ol v-if="playedWords.length" class="recap-list">
           <li v-for="(word, index) in playedWords" :key="`${word.text}-${index}`" :class="`recap-word recap-word--${word.result}`">
-            <span>{{ word.text }}</span>
-            <em>{{ resultLabel(word.result) }}</em>
+            <div class="recap-word__row">
+              <span>{{ word.text }}</span>
+              <span class="recap-word__side">
+                <button
+                  type="button"
+                  class="icon-btn icon-btn--light"
+                  :aria-expanded="definitionFor === word.text"
+                  aria-label="Définition"
+                  @click="onDefinition(word.text)"
+                >
+                  i
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn icon-btn--light"
+                  :disabled="reportingWord === word.text || isReported(word.text)"
+                  :aria-label="isReported(word.text) ? 'Mot déjà signalé' : 'Signaler ce mot'"
+                  @click="onReport(word.text)"
+                >
+                  {{ isReported(word.text) ? 'Signalé' : '⚑' }}
+                </button>
+                <em>{{ resultLabel(word.result) }}</em>
+              </span>
+            </div>
+            <p v-if="definitionFor === word.text" class="definition">{{ definitionText }}</p>
           </li>
         </ol>
         <p v-else class="card-desc">Aucun mot n’a été jugé.</p>
@@ -475,6 +644,38 @@ onUnmounted(() => {
         </div>
       </div>
     </section>
+
+    <section v-else-if="gameState.status === 'finished'" class="card" aria-labelledby="finished-title">
+      <h3 id="finished-title">Partie terminée</h3>
+      <p class="card-desc">Vous avez tous les deux fait deviner.</p>
+      <button type="button" class="primary-btn ready-btn" :disabled="saving" @click="onNewGame">
+        Nouvelle partie
+      </button>
+    </section>
+
+    <Teleport to="body">
+      <div v-if="reportsOpen" class="confirm-sheet" @click.self="reportsOpen = false">
+        <div class="confirm-sheet__box reports-box" role="dialog" aria-modal="true" aria-labelledby="reports-title">
+          <h4 id="reports-title">Mots signalés</h4>
+          <p>Un mot signalé ne revient plus dans les manches. Tu peux le remettre dans le dictionnaire.</p>
+          <p v-if="gameState.status === 'playing' && isClueGiver">Le chrono continue.</p>
+          <p v-if="reportsError" class="reports-error">{{ reportsError }}</p>
+          <p v-else-if="reportsLoading">Chargement…</p>
+          <p v-else-if="!reports.length">Aucun mot signalé.</p>
+          <ul v-else class="report-list">
+            <li v-for="report in reports" :key="report.word">
+              <strong>{{ report.word }}</strong>
+              <span class="report-state">{{ report.active ? 'Retiré du dictionnaire' : 'Dans le dictionnaire' }}</span>
+              <p>{{ report.definition || 'Définition introuvable.' }}</p>
+              <button type="button" class="tool-btn" @click="toggleReport(report)">
+                {{ report.active ? 'Remettre' : 'Laisser signalé' }}
+              </button>
+            </li>
+          </ul>
+          <button type="button" class="tool-btn" @click="reportsOpen = false">Fermer</button>
+        </div>
+      </div>
+    </Teleport>
 
     <Teleport to="body">
       <div v-if="confirmAction" class="confirm-sheet" @click.self="confirmAction = ''">
@@ -715,6 +916,90 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+.word-tools,
+.recap-word__side {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.word-tools {
+  justify-content: center;
+  margin-top: 0.7rem;
+}
+
+.icon-btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.icon-btn--light {
+  border-color: transparent;
+  background: color-mix(in srgb, white 18%, transparent);
+  color: white;
+}
+
+.icon-btn:disabled {
+  opacity: 0.7;
+}
+
+.definition {
+  margin: 0.55rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
+  background: var(--cream);
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 0.95rem;
+  text-align: left;
+}
+
+.reports-btn {
+  justify-self: start;
+}
+
+.reports-box {
+  text-align: left;
+  max-height: min(80vh, 40rem);
+  overflow: auto;
+}
+
+.reports-box h4,
+.reports-box p {
+  text-align: left;
+}
+
+.reports-error {
+  color: #8a3d32;
+  font-weight: 600;
+}
+
+.report-list {
+  list-style: none;
+  margin: 0.9rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.report-list li {
+  display: grid;
+  gap: 0.35rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.report-state {
+  color: var(--text-soft);
+  font-size: 0.85rem;
+}
+
 .actions {
   display: grid;
   grid-template-columns: 1fr 1.25fr 1fr;
@@ -754,13 +1039,19 @@ h3 {
 }
 
 .recap-word {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
+  display: grid;
+  gap: 0.45rem;
   padding: 0.55rem 0.7rem;
   border-radius: 12px;
   color: white;
   font-weight: 700;
+}
+
+.recap-word__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 .recap-word em {
