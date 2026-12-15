@@ -101,7 +101,11 @@ export function resumeSummary(invite) {
   const friend = otherPlayerName(invite)
   if (invite.game_id === MOT_DE_PASSE_GAME_ID) {
     if (state.status === 'naming') return friend ? `Noms avec ${friend}` : 'Choix des noms'
-    if (state.status === 'lobby') return friend ? `Salon avec ${friend}` : 'Salon'
+    if (state.status === 'lobby') return friend ? `Prêts avec ${friend}` : 'En attente des joueurs'
+    if (state.status === 'word' || state.status === 'playing') {
+      return friend ? `Manche en cours avec ${friend}` : 'Manche en cours'
+    }
+    if (state.status === 'recap') return friend ? `Récap avec ${friend}` : 'Récap de la manche'
     return friend ? `En cours avec ${friend}` : 'Partie en cours'
   }
   if (invite.game_id === WHOS_THAT_GAME_ID) {

@@ -30,7 +30,7 @@ export const games = [
   {
     id: 'mot-de-passe',
     name: 'Mot de Passe',
-    description: 'À deux. Invite un ami, puis entrez chacun votre nom.',
+    description: 'Fais deviner des mots à ton ami, manche après manche.',
     to: '/mot-de-passe',
     status: 'ready',
   },
