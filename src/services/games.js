@@ -27,6 +27,13 @@ export const games = [
     to: '/whos-that-pokemon',
     status: 'ready',
   },
+  {
+    id: 'mot-de-passe',
+    name: 'Mot de Passe',
+    description: 'À deux. Invite un ami, puis entrez chacun votre nom.',
+    to: '/mot-de-passe',
+    status: 'ready',
+  },
 ]
 
 export function getGameById(id) {

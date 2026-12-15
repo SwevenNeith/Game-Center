@@ -7,6 +7,7 @@ import {
   fetchActiveInviteForDevice,
   purgeExpiredInvites,
   resumeSummary,
+  MOT_DE_PASSE_GAME_ID,
   STARTER_GAME_ID,
   WHOS_THAT_GAME_ID,
 } from '../services/invites.js'
@@ -16,7 +17,7 @@ const resumeInvites = ref([])
 onMounted(async () => {
   await purgeExpiredInvites()
   const rows = []
-  for (const gameId of [STARTER_GAME_ID, WHOS_THAT_GAME_ID]) {
+  for (const gameId of [STARTER_GAME_ID, WHOS_THAT_GAME_ID, MOT_DE_PASSE_GAME_ID]) {
     const result = await fetchActiveInviteForDevice(gameId)
     if (result.success && result.invite) rows.push(result.invite)
   }

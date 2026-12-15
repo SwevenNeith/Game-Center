@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import DashboardView from '../views/DashboardView.vue'
+import MotDePasseView from '../views/MotDePasseView.vue'
 import StarterAveugleView from '../views/StarterAveugleView.vue'
 import WhosThatPokemonView from '../views/WhosThatPokemonView.vue'
 
@@ -25,6 +26,12 @@ const router = createRouter({
       name: 'whos-that-pokemon',
       component: WhosThatPokemonView,
       meta: { title: 'Who’s that Pokémon ?' },
+    },
+    {
+      path: '/mot-de-passe',
+      name: 'mot-de-passe',
+      component: MotDePasseView,
+      meta: { title: 'Mot de Passe' },
     },
     {
       path: '/:pathMatch(.*)*',

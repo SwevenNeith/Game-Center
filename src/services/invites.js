@@ -1,6 +1,7 @@
 import { supabase } from '../supabase.js'
 import { getDeviceId, getLocalDeviceName } from './device.js'
 import { resolveStartersByIds } from './pokeapi.js'
+import { endMotDePasseState, parseMotDePasseState } from './motDePasse.js'
 import { endWhosThatState, parseWhosThatState } from './whosThatGame.js'
 import { GUEST_PLACEHOLDER } from './whosThatPokemon.js'
 import {
@@ -14,6 +15,7 @@ import {
 
 export function parseInviteState(invite) {
   if (invite?.game_id === WHOS_THAT_GAME_ID) return parseWhosThatState(invite)
+  if (invite?.game_id === MOT_DE_PASSE_GAME_ID) return parseMotDePasseState(invite)
   return parseStarterGameState(invite)
 }
 
@@ -22,6 +24,7 @@ const SESSION_KEY = 'gamecenter.active-invite'
 export const INVITE_TTL_MS = 5 * 60 * 1000
 export const STARTER_GAME_ID = 'starter-aveugle'
 export const WHOS_THAT_GAME_ID = 'whos-that-pokemon'
+export const MOT_DE_PASSE_GAME_ID = 'mot-de-passe'
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -96,6 +99,11 @@ export function resumeSummary(invite) {
   if (!invite) return ''
   const state = parseInviteState(invite)
   const friend = otherPlayerName(invite)
+  if (invite.game_id === MOT_DE_PASSE_GAME_ID) {
+    if (state.status === 'naming') return friend ? `Noms avec ${friend}` : 'Choix des noms'
+    if (state.status === 'lobby') return friend ? `Salon avec ${friend}` : 'Salon'
+    return friend ? `En cours avec ${friend}` : 'Partie en cours'
+  }
   if (invite.game_id === WHOS_THAT_GAME_ID) {
     if (state.status === 'lobby' || state.status === 'naming') {
       return friend ? `Préparation contre ${friend}` : 'Préparation'
@@ -248,7 +256,9 @@ export async function endInvite(invite) {
   const endedState =
     invite.game_id === WHOS_THAT_GAME_ID
       ? endWhosThatState(parseWhosThatState(invite))
-      : endStarterGameState(parseStarterGameState(invite))
+      : invite.game_id === MOT_DE_PASSE_GAME_ID
+        ? endMotDePasseState(parseMotDePasseState(invite))
+        : endStarterGameState(parseStarterGameState(invite))
   const result = await updateInvite(invite.id, {
     game_state: endedState,
     host_pick: null,
