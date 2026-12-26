@@ -185,20 +185,19 @@ export function advanceAfterRecap(state, words) {
   if (state?.status !== 'recap') return cloneMotDePasseState(state)
   const next = cloneMotDePasseState(state)
   const last = next.roundIndex >= ROUNDS.length - 1
-  if (next.roundEnd === 'success' && last && next.passes >= 1) {
+  const turnOver = next.roundEnd !== 'success' || last
+  if (turnOver && next.passes >= 1) {
     next.status = 'finished'
     next.endsAt = null
     next.startedAt = null
     return next
   }
-  if (next.roundEnd === 'success' && !last) {
+  if (!turnOver) {
     next.roundIndex += 1
-  } else if (next.roundEnd === 'success') {
+  } else {
     next.clueGiver = otherRole(next.clueGiver)
     next.roundIndex = 0
     next.passes = 1
-  } else {
-    next.clueGiver = otherRole(next.clueGiver)
   }
   return dealRound(next, words)
 }

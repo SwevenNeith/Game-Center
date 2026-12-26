@@ -116,10 +116,20 @@ describe('état Mot de Passe', () => {
 
     let failed = playing(words, 1)
     for (let count = 0; count < 4; count += 1) failed = judgeWord(failed, 'fail')
-    const swapped = advanceAfterRecap(failed, ['z'])
+    const swapped = advanceAfterRecap(failed, ['z', 'y', 'x', 'w', 'v', 'u', 't', 's', 'r'])
     assert.equal(swapped.clueGiver, 'guest')
-    assert.equal(swapped.roundIndex, 1)
-    assert.equal(swapped.passes, 0)
+    assert.equal(swapped.roundIndex, 0)
+    assert.equal(swapped.passes, 1)
+    assert.equal(swapped.words.length, 9)
+    assert.equal(swapped.words[0].text, 'z')
+
+    const secondFail = advanceAfterRecap(
+      { ...swapped, status: 'recap', roundIndex: 0, roundEnd: 'time' },
+      ['autre'],
+    )
+    assert.equal(secondFail.status, 'finished')
+    assert.equal(secondFail.passes, 1)
+    assert.equal(secondFail.words[0].text, 'z')
 
     let last = playing(['a', 'b', 'c', 'd', 'e'], 4)
     for (let count = 0; count < 5; count += 1) last = judgeWord(last, 'ok')

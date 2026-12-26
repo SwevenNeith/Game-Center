@@ -111,31 +111,34 @@ const dotsLabel = computed(() => {
 })
 const clueName = computed(() => gameState.value[gameState.value.clueGiver]?.playerName || 'Ton ami')
 const iAmReady = computed(() => Boolean(myRole.value && gameState.value[myRole.value]?.ready))
-const endsMatch = computed(
-  () =>
-    gameState.value.roundEnd === 'success' &&
-    gameState.value.roundIndex >= ROUNDS.length - 1 &&
-    gameState.value.passes >= 1,
+const turnOver = computed(
+  () => gameState.value.roundEnd !== 'success' || gameState.value.roundIndex >= ROUNDS.length - 1,
 )
+const endsMatch = computed(() => turnOver.value && gameState.value.passes >= 1)
 const nextLabel = computed(() => {
   if (endsMatch.value) return 'Terminer'
-  if (gameState.value.roundEnd !== 'success') return 'Inverser les rôles'
+  if (turnOver.value) return 'Inverser les rôles'
   return 'Suivant'
 })
 const recapText = computed(() => {
   const state = gameState.value
   const last = state.roundIndex >= ROUNDS.length - 1
-  if (state.roundEnd === 'success' && last && state.passes >= 1) {
-    return '5 mots validés. Vous avez tous les deux fait deviner.'
+  const failed = state.roundEnd !== 'success'
+  const reason =
+    state.roundEnd === 'success'
+      ? '5 mots validés.'
+      : state.roundEnd === 'time'
+        ? 'Temps écoulé avant 5 mots validés.'
+        : 'Plus possible d’atteindre 5 mots validés.'
+  if ((failed || last) && state.passes >= 1) {
+    return `${reason} Vous avez tous les deux fait deviner.`
   }
-  if (state.roundEnd === 'success' && last) {
+  if (failed || last) {
     const role = state.clueGiver === 'host' ? 'guest' : 'host'
     const name = state[role]?.playerName || 'L’autre joueur'
-    return `5 mots validés. ${name} fait deviner à son tour, à partir de 5 sur 9.`
+    return `${reason} ${name} fait deviner à son tour, à partir de 5 sur 9.`
   }
-  if (state.roundEnd === 'success') return '5 mots validés.'
-  if (state.roundEnd === 'time') return 'Temps écoulé avant 5 mots validés.'
-  return 'Plus possible d’atteindre 5 mots validés.'
+  return reason
 })
 const bannedWords = computed(() => bannedReportWords(reports.value))
 
@@ -232,7 +235,7 @@ async function maybeExpire() {
   const state = gameState.value
   if (expiring || saving.value || state.status !== 'playing' || !state.endsAt) return
   if (new Date(state.endsAt).getTime() > Date.now()) return
-  if (myRole.value !== state.clueGiver && myRole.value !== 'host') return
+  if (myRole.value !== 'host' && myRole.value !== 'guest') return
   expiring = true
   await patchState((latest) => expireRound(latest, Date.now()))
   expiring = false
@@ -357,7 +360,8 @@ async function onNext() {
   if (saving.value || gameState.value.status !== 'recap') return
   const state = gameState.value
   const last = state.roundIndex >= ROUNDS.length - 1
-  const finishing = state.roundEnd === 'success' && last && state.passes >= 1
+  const turnEnded = state.roundEnd !== 'success' || last
+  const finishing = turnEnded && state.passes >= 1
   const roundIndex = state.roundEnd === 'success' && !last ? state.roundIndex + 1 : 0
   saving.value = true
   if (!finishing) await reloadReports()
@@ -545,7 +549,7 @@ onUnmounted(() => {
     >
       <div class="round-head">
         <h3 id="round-title">Manche {{ gameState.roundIndex + 1 }} · {{ rule.need }} sur {{ rule.total }}</h3>
-        <p v-if="isClueGiver && gameState.status === 'playing'" class="timer" :class="{ 'timer--urgent': remainingMs <= 10_000 }">
+        <p v-if="gameState.status === 'playing'" class="timer" :class="{ 'timer--urgent': remainingMs <= 10_000 }">
           {{ clock }}
         </p>
       </div>
