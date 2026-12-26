@@ -122,6 +122,9 @@ describe('état Mot de Passe', () => {
     assert.equal(swapped.passes, 1)
     assert.equal(swapped.words.length, 9)
     assert.equal(swapped.words[0].text, 'z')
+    assert.equal(swapped.turns.length, 1)
+    assert.equal(swapped.turns[0].role, 'host')
+    assert.equal(swapped.turns[0].roundIndex, 1)
 
     const secondFail = advanceAfterRecap(
       { ...swapped, status: 'recap', roundIndex: 0, roundEnd: 'time' },
@@ -130,6 +133,9 @@ describe('état Mot de Passe', () => {
     assert.equal(secondFail.status, 'finished')
     assert.equal(secondFail.passes, 1)
     assert.equal(secondFail.words[0].text, 'z')
+    assert.equal(secondFail.turns.length, 2)
+    assert.equal(secondFail.turns[1].role, 'guest')
+    assert.equal(secondFail.turns[1].roundIndex, 0)
 
     let last = playing(['a', 'b', 'c', 'd', 'e'], 4)
     for (let count = 0; count < 5; count += 1) last = judgeWord(last, 'ok')
@@ -148,7 +154,12 @@ describe('état Mot de Passe', () => {
     assert.equal(done.status, 'finished')
     assert.equal(done.passes, 1)
     assert.equal(done.words[0].text, 'maison')
+    assert.equal(done.turns[0].roundIndex, 4)
+    assert.equal(done.turns[0].completed, true)
+    assert.equal(done.turns[1].roundIndex, 4)
+    assert.equal(done.turns[1].completed, true)
     assert.equal(restartMotDePasse(done).status, 'lobby')
+    assert.equal(restartMotDePasse(done).turns.length, 0)
   })
 
   it('recommence en gardant les noms', () => {

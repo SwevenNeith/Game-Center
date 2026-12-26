@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import InviteFriendMenu from '../components/InviteFriendMenu.vue'
 import { pickWords } from '../services/frenchWords.js'
-import { bannedReportWords, listWordReports, saveWordReport } from '../services/motDePasseReports.js'
+import { bannedReportWords, deleteWordReport, listWordReports, saveWordReport } from '../services/motDePasseReports.js'
 import { lookupDefinition } from '../services/wordDefinition.js'
 import {
   endInvite,
@@ -141,6 +141,13 @@ const recapText = computed(() => {
   return reason
 })
 const bannedWords = computed(() => bannedReportWords(reports.value))
+const finishLines = computed(() =>
+  (gameState.value.turns || []).map((turn) => {
+    const name = gameState.value[turn.role]?.playerName || 'Joueur'
+    const total = ROUNDS[turn.roundIndex]?.total || 9
+    return `${name} est arrivé à 5/${total}`
+  }),
+)
 
 const inviteExtra = computed(() => {
   const state = emptyMotDePasseState()
@@ -343,12 +350,8 @@ async function openReports() {
   }
 }
 
-async function toggleReport(report) {
-  const result = await saveWordReport({
-    word: report.word,
-    definition: report.definition,
-    active: !report.active,
-  })
+async function restoreWord(report) {
+  const result = await deleteWordReport(report.word)
   if (!result.success) {
     reportsError.value = result.message
     return
@@ -651,7 +654,10 @@ onUnmounted(() => {
 
     <section v-else-if="gameState.status === 'finished'" class="card" aria-labelledby="finished-title">
       <h3 id="finished-title">Partie terminée</h3>
-      <p class="card-desc">Vous avez tous les deux fait deviner.</p>
+      <p v-if="!finishLines.length" class="card-desc">Vous avez tous les deux fait deviner.</p>
+      <ul v-else class="finish-list">
+        <li v-for="line in finishLines" :key="line">{{ line }}</li>
+      </ul>
       <button type="button" class="primary-btn ready-btn" :disabled="saving" @click="onNewGame">
         Nouvelle partie
       </button>
@@ -661,7 +667,7 @@ onUnmounted(() => {
       <div v-if="reportsOpen" class="confirm-sheet" @click.self="reportsOpen = false">
         <div class="confirm-sheet__box reports-box" role="dialog" aria-modal="true" aria-labelledby="reports-title">
           <h4 id="reports-title">Mots signalés</h4>
-          <p>Un mot signalé ne revient plus dans les manches. Tu peux le remettre dans le dictionnaire.</p>
+          <p>Un mot signalé ne revient plus dans les manches. Le remettre le replace dans le dictionnaire et le retire de cette liste.</p>
           <p v-if="gameState.status === 'playing' && isClueGiver">Le chrono continue.</p>
           <p v-if="reportsError" class="reports-error">{{ reportsError }}</p>
           <p v-else-if="reportsLoading">Chargement…</p>
@@ -669,11 +675,8 @@ onUnmounted(() => {
           <ul v-else class="report-list">
             <li v-for="report in reports" :key="report.word">
               <strong>{{ report.word }}</strong>
-              <span class="report-state">{{ report.active ? 'Retiré du dictionnaire' : 'Dans le dictionnaire' }}</span>
               <p>{{ report.definition || 'Définition introuvable.' }}</p>
-              <button type="button" class="tool-btn" @click="toggleReport(report)">
-                {{ report.active ? 'Remettre' : 'Laisser signalé' }}
-              </button>
+              <button type="button" class="tool-btn" @click="restoreWord(report)">Remettre</button>
             </li>
           </ul>
           <button type="button" class="tool-btn" @click="reportsOpen = false">Fermer</button>
@@ -962,6 +965,15 @@ h3 {
   font-weight: 500;
   font-size: 0.95rem;
   text-align: left;
+}
+
+.finish-list {
+  list-style: none;
+  margin: 0.9rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 700;
 }
 
 .reports-btn {

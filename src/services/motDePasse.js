@@ -30,6 +30,7 @@ export function emptyMotDePasseState() {
     roundEnd: '',
     usedWords: [],
     passes: 0,
+    turns: [],
   }
 }
 
@@ -72,7 +73,23 @@ export function parseMotDePasseState(invite) {
     roundEnd: ['success', 'impossible', 'time'].includes(raw.roundEnd) ? raw.roundEnd : '',
     usedWords: Array.isArray(raw.usedWords) ? raw.usedWords.map((word) => String(word)) : [],
     passes: Number(raw.passes) === 1 ? 1 : 0,
+    turns: parseTurns(raw.turns),
   }
+}
+
+function parseTurns(turns) {
+  if (!Array.isArray(turns)) return []
+  return turns
+    .map((turn) => {
+      const role = turn?.role === 'host' || turn?.role === 'guest' ? turn.role : ''
+      if (!role) return null
+      const roundIndex = Number.isInteger(turn.roundIndex)
+        ? Math.min(Math.max(turn.roundIndex, 0), ROUNDS.length - 1)
+        : 0
+      return { role, roundIndex, completed: Boolean(turn.completed) }
+    })
+    .filter(Boolean)
+    .slice(0, 2)
 }
 
 export function motDePasseStateKey(state) {
@@ -186,6 +203,16 @@ export function advanceAfterRecap(state, words) {
   const next = cloneMotDePasseState(state)
   const last = next.roundIndex >= ROUNDS.length - 1
   const turnOver = next.roundEnd !== 'success' || last
+  if (turnOver) {
+    next.turns = [
+      ...(next.turns || []),
+      {
+        role: next.clueGiver,
+        roundIndex: next.roundIndex,
+        completed: next.roundEnd === 'success' && last,
+      },
+    ].slice(0, 2)
+  }
   if (turnOver && next.passes >= 1) {
     next.status = 'finished'
     next.endsAt = null

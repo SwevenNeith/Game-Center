@@ -26,7 +26,20 @@ export async function listWordReports() {
     .select('word, definition, active, updated_at')
     .order('updated_at', { ascending: false })
   if (error) return { success: false, message: mapReportError(error), reports: [] }
-  return { success: true, message: '', reports: data || [] }
+  const reports = data || []
+  const restored = reports.filter((report) => !report.active).map((report) => report.word)
+  if (restored.length) {
+    await supabase.from('mot_de_passe_word_reports').delete().in('word', restored)
+  }
+  return { success: true, message: '', reports: reports.filter((report) => report.active) }
+}
+
+export async function deleteWordReport(word) {
+  const clean = String(word || '').trim().toLowerCase()
+  if (!clean) return { success: false, message: 'Mot manquant.' }
+  const { error } = await supabase.from('mot_de_passe_word_reports').delete().eq('word', clean)
+  if (error) return { success: false, message: mapReportError(error) }
+  return { success: true, message: '' }
 }
 
 export async function saveWordReport({ word, definition = '', active }) {
